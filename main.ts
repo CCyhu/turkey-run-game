@@ -18,10 +18,21 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
+// Turkey Run entry, built for turkey-run-game-01: a Thanksgiving farm runner.
+// The turkey sprints across the farm, dodging falling carving knives, catching
+// corn for points, and outrunning the farmer on the left. Three lives, levels
+// that speed up as the distance grows, and a brick oven waiting on the right.
+const ENTRY_NAME = 'Turkey Run';
+const ENTRY_VERSION = '1.1.0';
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+console.log(`${ENTRY_NAME} v${ENTRY_VERSION}: handing in the farm run.`);
 mkdirSync(out, { recursive: true });
+if (!existsSync(join(here, 'screenshots', '1-start.jpg'))) {
+  throw new Error('Turkey Run entry is missing its cover screenshot 1-start.jpg');
+}
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
