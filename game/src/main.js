@@ -1,5 +1,5 @@
 // Boot and fixed-timestep loop: reads input, advances the world in 1/60s steps, triggers
-// procedural WebAudio feedback, persists best score, and paints via the Canvas 2D renderer.
+// procedural WebAudio feedback, persists best score, paints the 2D canvas, and syncs the HTML UI.
 // ?seed=N fixes the random seed; ?shot=start|play|end|powerups stages deterministic screenshots.
 import { BEST_KEY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
@@ -28,6 +28,7 @@ import {
   createInput,
 } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
+import { createUi } from './ui.js';
 import { stageShot } from './shots.js';
 
 const MAX_FRAME = 0.25;
@@ -60,9 +61,12 @@ function saveBest(value) {
 
 function runShot(name) {
   const scene = stageShot(name, world);
+  const noop = () => {};
+  const ui = createUi({ onStart: noop, onPauseToggle: noop, onMuteToggle: noop, onRestart: noop });
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best, false);
+    renderer.draw(world.state, scene.screen);
+    ui.update(world.state, scene.screen, scene.best, false);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -108,13 +112,25 @@ function runGame() {
     }
   }
 
+  function toggleMute() {
+    audio.unlock();
+    const muted = audio.toggleMute();
+    announce(muted ? 'Sound muted.' : 'Sound enabled.');
+  }
+
+  const ui = createUi({
+    onStart: startGame,
+    onPauseToggle: togglePause,
+    onMuteToggle: toggleMute,
+    onRestart: startGame,
+  });
+
   const input = createInput(canvas, (fx, fy) => {
     audio.unlock();
     if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
       const btn = renderer.hitTestHud(fx, fy);
       if (btn === 'mute') {
-        const muted = audio.toggleMute();
-        announce(muted ? 'Sound muted.' : 'Sound enabled.');
+        toggleMute();
         return true;
       }
       if (btn === 'pause') {
@@ -128,9 +144,7 @@ function runGame() {
   function handleActions() {
     const actions = input.takeActions();
     if (actions & ACTION_MUTE) {
-      audio.unlock();
-      const muted = audio.toggleMute();
-      announce(muted ? 'Sound muted.' : 'Sound enabled.');
+      toggleMute();
     }
     if (actions & ACTION_RESTART && (screen === SCREEN_PAUSED || screen === SCREEN_OVER)) {
       startGame();
@@ -212,7 +226,8 @@ function runGame() {
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best, audio.isMuted());
+    renderer.draw(world.state, screen);
+    ui.update(world.state, screen, best, audio.isMuted());
   }
 
   document.addEventListener('visibilitychange', () => {

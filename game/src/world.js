@@ -84,6 +84,7 @@ export function createWorld(random) {
     hopVy: 0,
     lean: 0,
     nearDanger: false,
+    proudTimer: 0,
   };
 
   const items = [];
@@ -185,6 +186,7 @@ export function createWorld(random) {
     player.hopVy = 0;
     player.lean = 0;
     player.nearDanger = false;
+    player.proudTimer = 0;
     for (const item of items) item.active = false;
     for (const p of particles) p.active = false;
     for (const t of texts) t.active = false;
@@ -507,6 +509,7 @@ export function createWorld(random) {
 
     player.x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * dt));
     if (player.invulnerable > 0) player.invulnerable = Math.max(0, player.invulnerable - dt);
+    if (player.proudTimer > 0) player.proudTimer = Math.max(0, player.proudTimer - dt);
 
     // Timers
     if (state.slowmoLeft > 0) state.slowmoLeft = Math.max(0, state.slowmoLeft - dt);
@@ -617,6 +620,7 @@ export function createWorld(random) {
           player.squashX = 1.24;
           player.squashY = 0.78;
           player.hopVy = -140;
+          player.proudTimer = 1.2;
           const cx = item.x + item.width / 2;
           const cy = item.y + item.height / 2;
           burstSparks(cx, cy, isGold ? 16 : 8, isGold ? PALETTE.goldCorn : PALETTE.corn);
@@ -642,6 +646,7 @@ export function createWorld(random) {
           }
           spawnParticle(PARTICLE_RING, cx, cy, 240, 0, 10, 0.38, PALETTE.feather);
           burstFeathers(cx, cy, 6, true);
+          player.proudTimer = 0.85;
           events |= EVENT_SHIELD;
         } else if (item.kind === KIND_SLOWMO) {
           item.active = false;
@@ -654,6 +659,7 @@ export function createWorld(random) {
           spawnParticle(PARTICLE_RING, cx, cy, 320, 0, 12, 0.45, PALETTE.slowmo);
           burstSparks(cx, cy, 14, PALETTE.slowmo);
           spawnText(cx, cy - 14, 'SLOW-MO!', PALETTE.slowmo, 1.18);
+          player.proudTimer = 0.85;
           events |= EVENT_SLOWMO;
         } else if (item.kind === KIND_HEART) {
           item.active = false;
@@ -667,6 +673,7 @@ export function createWorld(random) {
             spawnText(cx, cy - 14, `+${HEART.bonusPoints}`, PALETTE.heart, 1.05);
           }
           burstSparks(cx, cy, 12, PALETTE.heart);
+          player.proudTimer = 0.85;
           events |= EVENT_HEART;
         } else if (player.invulnerable === 0) {
           item.active = false;
