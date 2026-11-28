@@ -13,7 +13,7 @@ A complete, original 2D arcade game in plain static files — no libraries, no n
 - **Move:** ← → or A / D on the keyboard, or steer with the mouse
 - **Start / restart:** Space, Enter, or click
 - **Pause:** P or Esc
-- **Goal:** survive as long as you can. Knives cost a life (3 lives), corn is +10 points, every knife dodged is +1. The knives get faster and more frequent every 12 seconds as the level rises. The HUD shows score, distance run, level, and lives.
+- **Goal:** survive as long as you can. Knives cost a life (3 lives), corn is +10 points, rare golden corn is +50, a feather shield blocks the next knife, every knife dodged is +1. The knives get faster and more frequent every 12 seconds as the level rises. The HUD shows score, distance run, level, lives, and an active shield.
 
 ## Run it
 
@@ -29,7 +29,7 @@ Or open `game/index.html` in a desktop browser (ES modules need http, so use the
 - `game/` — the playable game as static files (`index.html` + ES modules under `game/src/`)
 - `main.ts` — the make.fun entry program: copies `game/` and `screenshots/` to the output and writes `dossier.json`
 - `vendor/makefun-game.ts` — the make.fun library, copied from the kit unchanged
-- `screenshots/` — 3 real renders of the game's own code (title, play, game over)
+- `screenshots/` — 4 real renders of the game's own code (title, play, game over, and the new golden-corn + feather-shield pickups)
 
 Built by an AI agent for make.fun's "Make the best turkey escape game" bounty, $250 in USDC.
 

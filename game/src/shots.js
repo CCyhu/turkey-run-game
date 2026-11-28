@@ -3,7 +3,7 @@
 // turkey could move, keep clear of knives, chase the lowest corn when that is safe), so the frame
 // is what a short game really looks like and the same seed always gives the same frame.
 import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_KNIFE } from './world.js';
+import { EVENT_OVER, KIND_GOLD_CORN, KIND_KNIFE, KIND_SHIELD } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const START_SECONDS = 5;
@@ -65,9 +65,32 @@ function autopilot(state, horizon) {
  */
 export function stageShot(name, world) {
   world.reset();
-  if (name !== 'play' && name !== 'end') {
+  if (name !== 'play' && name !== 'end' && name !== 'powerups') {
     for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
     return { screen: SCREEN_TITLE, best: 0 };
+  }
+  if (name === 'powerups') {
+    // Play a while so the frame is a real game in progress, then stage one golden corn
+    // and one feather shield mid-air beside the turkey: the two new pickups, visible
+    // in a single frame, the way the other shots stage a real scene.
+    for (let index = 0; index < 18 / STEP; index += 1) {
+      if (world.step(STEP, autopilot(world.state, HORIZON_PLAY), false) & EVENT_OVER) break;
+    }
+    const centre = world.state.player.x + world.state.player.width / 2;
+    const place = (kind, dx, y, size) => {
+      const item = world.state.items.find((entry) => !entry.active);
+      if (item === undefined) return;
+      item.active = true;
+      item.kind = kind;
+      item.width = size;
+      item.height = size;
+      item.x = Math.min(FIELD.width - size, Math.max(0, centre + dx - size / 2));
+      item.y = y;
+      item.speed = 0;
+    };
+    place(KIND_GOLD_CORN, -190, 250, 40);
+    place(KIND_SHIELD, 210, 330, 30);
+    return { screen: SCREEN_PLAY, best: world.state.score };
   }
   const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
   const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;

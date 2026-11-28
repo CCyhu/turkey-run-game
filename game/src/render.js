@@ -3,7 +3,7 @@
 // A warm Thanksgiving sunset farm: barn, fence, hay, a farmer chasing from the left and a
 // brick oven glowing on the right, a big feathered turkey, shiny carving knives and corn cobs.
 import { FIELD, FONT, LIVES, PALETTE } from './config.js';
-import { KIND_CORN } from './world.js';
+import { KIND_CORN, KIND_GOLD_CORN, KIND_SHIELD } from './world.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -117,6 +117,52 @@ export function createRenderer(canvas) {
       context.ellipse(cx, cy + r * 8, 8, 2.5, 0, 0, Math.PI * 2);
       context.fill();
     }
+  }
+
+  /** Golden corn: bigger than ordinary corn, glowing, worth +50 — the rare catch. */
+  function drawGoldCorn(item) {
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    context.fillStyle = 'rgba(255,215,0,0.35)';
+    context.beginPath();
+    context.arc(cx, cy, 34, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = PALETTE.goldCornDark;
+    context.beginPath();
+    context.ellipse(cx, cy, 17, 24, 0, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = PALETTE.goldCorn;
+    context.beginPath();
+    context.ellipse(cx, cy, 14, 21, 0, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#fff3c4';
+    for (let r = -1; r <= 1; r += 1) {
+      context.beginPath();
+      context.ellipse(cx, cy + r * 11, 10, 3, 0, 0, Math.PI * 2);
+      context.fill();
+    }
+    boldText('+50', cx, cy - 30, 20, PALETTE.goldCorn, 'center');
+  }
+
+  /** Feather shield: a white feather in a soft ring — catching it blocks the next knife. */
+  function drawShield(item) {
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    context.strokeStyle = 'rgba(255,248,231,0.8)';
+    context.lineWidth = 3;
+    context.beginPath();
+    context.arc(cx, cy, 24, 0, Math.PI * 2);
+    context.stroke();
+    context.fillStyle = PALETTE.feather;
+    context.beginPath();
+    context.ellipse(cx, cy, 9, 18, -0.5, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = PALETTE.featherQuill;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(cx + 8, cy + 14);
+    context.lineTo(cx - 8, cy - 14);
+    context.stroke();
   }
 
   /** The turkey: a fan of five tail feathers, a plump brown body, head, beak, wattle and legs. */
@@ -281,6 +327,8 @@ export function createRenderer(canvas) {
       const item = items[index];
       if (!item.active) continue;
       if (item.kind === KIND_CORN) drawCorn(item);
+      else if (item.kind === KIND_GOLD_CORN) drawGoldCorn(item);
+      else if (item.kind === KIND_SHIELD) drawShield(item);
       else drawKnife(item);
     }
 
@@ -295,6 +343,7 @@ export function createRenderer(canvas) {
     boldText(distanceLabel(state.distance) + ' m', FIELD.width / 2 - 130, 14, 28, PALETTE.text, 'left');
     boldText(levelLabel(state.level), FIELD.width / 2 + 90, 14, 28, PALETTE.text, 'left');
     const firstLife = FIELD.width - 24 - LIVES * (LIFE_SIZE + LIFE_GAP) + LIFE_GAP;
+    if (state.shield) boldText('SHIELD', firstLife - 100, 18, 22, PALETTE.goldCorn, 'right');
     text('Lives', firstLife - 12, 18, 26, PALETTE.text, 'right');
     for (let life = 0; life < LIVES; life += 1) {
       const x = firstLife + life * (LIFE_SIZE + LIFE_GAP);
@@ -327,8 +376,9 @@ export function createRenderer(canvas) {
 
   const TITLE_LINES = [
     'Thanksgiving is coming — run, turkey, run!',
-    'Dodge the carving knives. Catch the corn. Outrun the farmer.',
-    'Move with ← → or A D, or steer with the mouse. Pause with P.',
+    'Dodge the knives. Corn +10, golden corn +50.',
+    'A feather shield blocks one knife.',
+    'Move with ← → / A D or mouse. Pause: P.',
     '',
   ];
   const PAUSED_LINES = ['The knives will wait for you.'];
@@ -341,7 +391,7 @@ export function createRenderer(canvas) {
     context.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
     drawField(state);
     if (screen === SCREEN_TITLE) {
-      TITLE_LINES[3] = bestLabel(best);
+      TITLE_LINES[4] = bestLabel(best);
       drawPanel('🦃 TURKEY RUN', TITLE_LINES, 'Press Space or click to start');
       return;
     }

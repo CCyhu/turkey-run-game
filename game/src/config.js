@@ -37,6 +37,25 @@ export const CORN = {
   points: 10,
 };
 
+/** Rare, big and golden: worth five ordinary cobs. Falls a little slower so it can be chased. */
+export const GOLD_CORN = {
+  size: 40,
+  speed: 170,
+  speedPerLevel: 10,
+  interval: 6,
+  intervalJitter: 3,
+  points: 50,
+};
+
+/** A feather shield: catching one blocks the next knife instead of losing a life. */
+export const SHIELD = {
+  size: 30,
+  speed: 170,
+  speedPerLevel: 10,
+  interval: 9,
+  intervalJitter: 4,
+};
+
 /** Seconds of play per level, and the last level: speeds and spawn rates stop growing there. */
 export const LEVEL = { seconds: 12, max: 12 };
 
@@ -75,6 +94,10 @@ export const PALETTE = {
   handle: '#5b3a1e',
   corn: '#f2c94c',
   cornHusk: '#6fae4e',
+  goldCorn: '#ffd700',
+  goldCornDark: '#c99600',
+  feather: '#fff8e7',
+  featherQuill: '#d9a521',
   farmerShirt: '#c94f2e',
   farmerHat: '#e8c46b',
   farmerSkin: '#f2c49b',

@@ -23,7 +23,7 @@ import { buildDossier } from './vendor/makefun-game.ts';
 // corn for points, and outrunning the farmer on the left. Three lives, levels
 // that speed up as the distance grows, and a brick oven waiting on the right.
 const ENTRY_NAME = 'Turkey Run';
-const ENTRY_VERSION = '1.1.0';
+const ENTRY_VERSION = '1.2.0';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';

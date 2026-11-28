@@ -6,7 +6,7 @@
 // instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
 import { BEST_KEY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_CORN, EVENT_HIT, EVENT_OVER } from './world.js';
+import { createWorld, EVENT_BLOCKED, EVENT_CORN, EVENT_GOLD, EVENT_HIT, EVENT_OVER, EVENT_SHIELD } from './world.js';
 import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
@@ -118,7 +118,10 @@ function runGame() {
     }
     const events = world.step(STEP, input.direction(world.state.player.x + world.state.player.width / 2), false);
     if (events & EVENT_OVER) { beep(110, 0.35, 'sawtooth', 0.08); endGame(); }
+    else if (events & EVENT_BLOCKED) { beep(520, 0.2, 'triangle', 0.07); announce('Feather shield blocked the knife!'); }
     else if (events & EVENT_HIT) { beep(140, 0.2, 'square', 0.06); announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`); }
+    if (events & EVENT_GOLD) { beep(1320, 0.12, 'sine', 0.06); announce('Golden corn! +50.'); }
+    else if (events & EVENT_SHIELD) { beep(1040, 0.12, 'triangle', 0.06); announce('Feather shield! It blocks the next knife.'); }
     else if (events & EVENT_CORN) beep(880, 0.09, 'sine', 0.05);
   }
 
