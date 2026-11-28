@@ -1,9 +1,9 @@
-// Drawing only: the world's state and the current screen in, pixels out. The 1280x720 playfield
-// is scaled to fit the window and centred, with screen shake, day-to-dusk sky progression,
-// parallax clouds/birds, animated farm scenery, squash-and-stretch turkey, particles, and HUD.
-import { COMBO, FIELD, FONT, LIVES, PALETTE, SLOWMO } from './config.js';
+// Drawing only: the world's state in, crisp 2D canvas pixels out. The 1280x720 playfield
+// scales cleanly to fit the window with day-to-dusk sky progression, parallax farm scenery,
+// expressive outlined turkey & farmer characters, pickups, hazards, and particles.
+import { FIELD, FONT, LIVES, PALETTE } from './config.js';
 import {
-  comboMultiplier,
+  isHazard,
   KIND_CLEAVER,
   KIND_CORN,
   KIND_FORK,
@@ -12,7 +12,6 @@ import {
   KIND_SHIELD,
   KIND_SLOWMO,
   KIND_STEAK,
-  PARTICLE_DUST,
   PARTICLE_FEATHER,
   PARTICLE_RING,
   PARTICLE_SPARK,
@@ -23,17 +22,16 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_PAUSED = 'paused';
 export const SCREEN_OVER = 'over';
 
-const LIFE_SIZE = 20;
-const LIFE_GAP = 7;
-
-const BTN_MUTE = { x: 1178, y: 12, w: 36, h: 34 };
-const BTN_PAUSE = { x: 1222, y: 12, w: 36, h: 34 };
+const INK = '#2b140b';
 
 const STARS = [
   [90, 48], [170, 95], [260, 42], [360, 78], [470, 36], [560, 108],
   [680, 52], [790, 86], [890, 40], [990, 96], [1120, 46], [1210, 82],
   [140, 145], [410, 138], [620, 152], [840, 140], [1060, 132],
 ];
+
+const TAIL_OUTER = ['#8f331c', '#cc5622', '#e4962b', '#b83c26', '#eba936', '#cc5622', '#8f331c'];
+const TAIL_INNER = ['#6e2b17', '#9c4520', '#b85b26', '#9c4520', '#6e2b17'];
 
 function parseHex(hex) {
   const n = Number.parseInt(hex.slice(1), 16);
@@ -83,7 +81,7 @@ export function createRenderer(canvas) {
     setFont(size, bold);
     context.textAlign = align;
     if (shadow) {
-      context.fillStyle = 'rgba(20,10,6,0.7)';
+      context.fillStyle = 'rgba(20,10,6,0.78)';
       context.fillText(value, x + 2, y + 2);
     }
     context.fillStyle = color;
@@ -141,8 +139,168 @@ export function createRenderer(canvas) {
     context.stroke();
   }
 
+  function drawBarnAndSilo(dusk) {
+    // Concrete/ribbed Silo
+    const sx = 824;
+    const sy = 432;
+    roundRect(sx, sy, 46, 118, 4, '#a2a7a8', INK, 2.2);
+    rect(sx + 6, sy + 4, 10, 110, '#bcc2c4');
+    rect(sx + 34, sy + 4, 8, 110, '#858a8c');
+    for (let by = sy + 26; by < sy + 110; by += 24) {
+      rect(sx + 1, by, 44, 3, '#727678');
+    }
+    context.fillStyle = '#cfd4d6';
+    context.strokeStyle = INK;
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.arc(sx + 23, sy + 2, 23, Math.PI, 0);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    // Silo cap finial
+    rect(sx + 20, sy - 28, 6, 9, '#727678');
+
+    // Classic Red Barn
+    const bx = 872;
+    const by = 432;
+    const bw = 158;
+    const bh = 118;
+    rect(bx, by, bw, bh, PALETTE.barn);
+    // Vertical board-and-batten plank lines
+    context.strokeStyle = 'rgba(72,18,12,0.32)';
+    context.lineWidth = 2;
+    for (let px = bx + 14; px < bx + bw; px += 16) {
+      context.beginPath();
+      context.moveTo(px, by);
+      context.lineTo(px, by + bh);
+      context.stroke();
+    }
+    context.strokeStyle = INK;
+    context.lineWidth = 2.5;
+    context.strokeRect(bx, by, bw, bh);
+
+    // Gambrel roof silhouette
+    context.fillStyle = PALETTE.barnRoof;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.5;
+    context.beginPath();
+    context.moveTo(bx - 14, by + 4);
+    context.lineTo(bx + 18, by - 42);
+    context.lineTo(bx + bw / 2, by - 72);
+    context.lineTo(bx + bw - 18, by - 42);
+    context.lineTo(bx + bw + 14, by + 4);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Cream bargeboard trim under roof eaves
+    context.strokeStyle = PALETTE.barnTrim;
+    context.lineWidth = 4;
+    context.beginPath();
+    context.moveTo(bx - 10, by + 3);
+    context.lineTo(bx + 19, by - 40);
+    context.lineTo(bx + bw / 2, by - 69);
+    context.lineTo(bx + bw - 19, by - 40);
+    context.lineTo(bx + bw + 10, by + 3);
+    context.stroke();
+
+    // Weathervane on barn peak
+    const vx = bx + bw / 2;
+    const vy = by - 72;
+    context.strokeStyle = '#3b2116';
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(vx, vy);
+    context.lineTo(vx, vy - 20);
+    context.moveTo(vx - 11, vy - 14);
+    context.lineTo(vx + 11, vy - 14);
+    context.stroke();
+
+    // Loft hay-door window (glows warmly as dusk falls)
+    const lx = bx + bw / 2 - 15;
+    const ly = by + 10;
+    const lit = dusk > 0.2;
+    if (dusk > 0.25) {
+      circle(lx + 15, ly + 13, 34, `rgba(255,213,107,${(dusk - 0.25) * 0.32})`);
+    }
+    roundRect(lx, ly, 30, 26, 3, lit ? PALETTE.barnWindowLit : '#4e2a1e', PALETTE.barnTrim, 2.5);
+    context.strokeStyle = PALETTE.barnTrim;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(lx + 15, ly);
+    context.lineTo(lx + 15, ly + 26);
+    context.moveTo(lx, ly + 13);
+    context.lineTo(lx + 30, ly + 13);
+    context.stroke();
+
+    // X-braced double barn doors
+    const dx = bx + bw / 2 - 28;
+    const dy = by + 48;
+    const dw = 56;
+    const dh = 70;
+    rect(dx, dy, dw, dh, '#8c281c');
+    context.strokeStyle = PALETTE.barnTrim;
+    context.lineWidth = 3.5;
+    context.strokeRect(dx, dy, dw, dh);
+    context.beginPath();
+    context.moveTo(dx + dw / 2, dy);
+    context.lineTo(dx + dw / 2, dy + dh);
+    // Left door X
+    context.moveTo(dx + 2, dy + 2);
+    context.lineTo(dx + dw / 2 - 2, dy + dh - 2);
+    context.moveTo(dx + dw / 2 - 2, dy + 2);
+    context.lineTo(dx + 2, dy + dh - 2);
+    // Right door X
+    context.moveTo(dx + dw / 2 + 2, dy + 2);
+    context.lineTo(dx + dw - 2, dy + dh - 2);
+    context.moveTo(dx + dw - 2, dy + 2);
+    context.lineTo(dx + dw / 2 + 2, dy + dh - 2);
+    context.stroke();
+    // Iron hinges
+    rect(dx - 2, dy + 12, 8, 4, '#2f201a');
+    rect(dx - 2, dy + dh - 16, 8, 4, '#2f201a');
+    rect(dx + dw - 6, dy + 12, 8, 4, '#2f201a');
+    rect(dx + dw - 6, dy + dh - 16, 8, 4, '#2f201a');
+  }
+
+  function drawHayBale(cx, cy, r) {
+    circle(cx, cy, r, PALETTE.hay);
+    context.strokeStyle = '#9a6518';
+    context.lineWidth = 2.2;
+    context.stroke();
+    context.strokeStyle = PALETTE.hayShade;
+    context.lineWidth = 2.4;
+    context.beginPath();
+    context.arc(cx, cy, r * 0.62, 0.2, Math.PI * 1.85);
+    context.stroke();
+    context.beginPath();
+    context.arc(cx, cy, r * 0.3, 0.8, Math.PI * 2.3);
+    context.stroke();
+  }
+
+  function drawTree(tx, ty, scale, autumnFirst) {
+    context.save();
+    context.translate(tx, ty);
+    context.scale(scale, scale);
+    rect(-6, -34, 12, 52, '#5c391b');
+    context.strokeStyle = INK;
+    context.lineWidth = 2;
+    context.strokeRect(-6, -34, 12, 52);
+
+    const puffs = autumnFirst
+      ? [[-16, -42, 26, PALETTE.tree], [16, -38, 23, PALETTE.treeDark], [0, -64, 27, PALETTE.treeAutumn]]
+      : [[16, -42, 24, PALETTE.treeDark], [-16, -38, 22, PALETTE.tree], [0, -62, 28, PALETTE.treeAutumn]];
+    for (let i = 0; i < puffs.length; i += 1) {
+      const [px, py, pr, col] = puffs[i];
+      circle(px, py, pr, col);
+      context.strokeStyle = 'rgba(43,20,11,0.45)';
+      context.lineWidth = 2;
+      context.stroke();
+    }
+    context.restore();
+  }
+
   function drawScenery(state) {
-    // Day-to-dusk sky phase interpolated by elapsed time / level
     const phasePos = Math.min(PHASE_RGB.length - 1, Math.max(0, state.elapsed / 30));
     const idx = Math.min(PHASE_RGB.length - 2, Math.floor(phasePos));
     const frac = phasePos - idx;
@@ -157,7 +315,6 @@ export function createRenderer(canvas) {
     context.fillStyle = sky;
     context.fillRect(0, 0, FIELD.width, FIELD.groundY);
 
-    // Stars appear as dusk deepens
     if (dusk > 0.25) {
       const starAlpha = Math.min(0.9, (dusk - 0.25) * 1.25);
       for (let i = 0; i < STARS.length; i += 1) {
@@ -166,20 +323,17 @@ export function createRenderer(canvas) {
       }
     }
 
-    // Setting sun
     const sunX = 1040;
     const sunY = 110 + dusk * 165;
     const sunCol = lerpColor(a.sun, b.sun, frac);
     circle(sunX, sunY, 76, `rgba(255,205,120,${0.28 - dusk * 0.08})`);
     circle(sunX, sunY, 50, sunCol);
 
-    // Parallax drifting clouds
     const cloudAlpha = 0.85 - dusk * 0.35;
     drawCloud(((220 + state.elapsed * 10) % 1460) - 90, 94, 1.0, cloudAlpha);
     drawCloud(((640 + state.elapsed * 14) % 1460) - 90, 138, 0.82, cloudAlpha * 0.9);
     drawCloud(((1020 + state.elapsed * 8) % 1460) - 90, 76, 1.15, cloudAlpha * 0.85);
 
-    // Distant flying birds
     for (let i = 0; i < 4; i += 1) {
       const bx = ((180 + i * 150 + state.elapsed * (24 + i * 3)) % 1400) - 60;
       const by = 165 + Math.sin(state.elapsed * 1.6 + i) * 14 + (i % 2) * 26;
@@ -198,7 +352,7 @@ export function createRenderer(canvas) {
     context.closePath();
     context.fill();
 
-    // Distant rotating windmill on the left-center hill
+    // Distant rotating windmill
     const wmX = 430;
     const wmY = 472;
     context.fillStyle = lerpColor(a.hillNear, b.hillNear, frac);
@@ -212,7 +366,7 @@ export function createRenderer(canvas) {
     context.save();
     context.translate(wmX, wmY - 36);
     context.rotate(state.elapsed * 1.15);
-    context.strokeStyle = 'rgba(255,243,214,0.6)';
+    context.strokeStyle = 'rgba(255,243,214,0.65)';
     context.lineWidth = 3;
     for (let i = 0; i < 4; i += 1) {
       context.rotate(Math.PI / 2);
@@ -235,59 +389,25 @@ export function createRenderer(canvas) {
     context.closePath();
     context.fill();
 
-    // Silo + Red Barn
-    rect(828, 434, 42, 114, '#9a9e9f');
-    context.fillStyle = '#c2c7c9';
-    context.beginPath();
-    context.arc(849, 434, 21, Math.PI, 0);
-    context.fill();
-    rect(874, 434, 152, 114, PALETTE.barn);
-    context.fillStyle = PALETTE.barnRoof;
-    context.beginPath();
-    context.moveTo(862, 434);
-    context.lineTo(950, 368);
-    context.lineTo(1038, 434);
-    context.closePath();
-    context.fill();
-    // Barn trim & doors
-    rect(928, 480, 44, 68, PALETTE.barnTrim);
-    context.strokeStyle = PALETTE.barn;
-    context.lineWidth = 3;
-    context.strokeRect(930, 482, 40, 66);
-    context.beginPath();
-    context.moveTo(930, 482);
-    context.lineTo(970, 548);
-    context.moveTo(970, 482);
-    context.lineTo(930, 548);
-    context.stroke();
-    // Barn loft window glows warmly as dusk falls
-    rect(938, 444, 24, 22, dusk > 0.2 ? PALETTE.barnWindowLit : '#523025');
-    if (dusk > 0.25) {
-      circle(950, 455, 28, `rgba(255,213,107,${(dusk - 0.25) * 0.3})`);
+    drawBarnAndSilo(dusk);
+
+    drawTree(190, 545, 1.05, true);
+    drawTree(616, 544, 0.92, false);
+
+    // Wooden fence with rail bevels
+    rect(0, 606, FIELD.width, 8, PALETTE.fence);
+    rect(0, 632, FIELD.width, 8, PALETTE.fence);
+    rect(0, 606, FIELD.width, 2, 'rgba(255,220,165,0.22)');
+    rect(0, 632, FIELD.width, 2, 'rgba(255,220,165,0.22)');
+    for (let x = 10; x < FIELD.width; x += 88) {
+      roundRect(x, 592, 10, 64, 2, PALETTE.fence, '#543214', 1.5);
     }
 
-    // Autumn & evergreen farm trees
-    rect(182, 514, 12, 48, '#5f3d1c');
-    circle(172, 496, 32, PALETTE.tree);
-    circle(204, 502, 26, PALETTE.treeDark);
-    circle(188, 474, 26, PALETTE.treeAutumn);
-    rect(612, 516, 10, 44, '#5f3d1c');
-    circle(616, 498, 28, PALETTE.treeAutumn);
-    circle(598, 512, 20, PALETTE.tree);
+    drawHayBale(385, 628, 24);
+    drawHayBale(422, 635, 17);
+    drawHayBale(1002, 632, 21);
 
-    // Wooden fence
-    for (let x = 10; x < FIELD.width; x += 88) rect(x, 594, 8, 62, PALETTE.fence);
-    rect(0, 606, FIELD.width, 7, PALETTE.fence);
-    rect(0, 632, FIELD.width, 7, PALETTE.fence);
-
-    // Hay bales
-    circle(385, 628, 24, PALETTE.hay);
-    circle(385, 628, 13, PALETTE.hayShade);
-    circle(422, 634, 18, PALETTE.hay);
-    circle(1002, 632, 21, PALETTE.hay);
-    circle(1002, 632, 11, PALETTE.hayShade);
-
-    // Ground & scrolling grass/dirt tufts so the run feels alive
+    // Ground & scrolling grass/dirt tufts
     rect(0, FIELD.groundY, FIELD.width, FIELD.height - FIELD.groundY, PALETTE.ground);
     rect(0, FIELD.groundY, FIELD.width, 8, PALETTE.groundDark);
     const scroll = (state.elapsed * 160) % 120;
@@ -296,9 +416,9 @@ export function createRenderer(canvas) {
       context.beginPath();
       context.ellipse(x + 40, FIELD.groundY + 34, 24, 5.5, 0, 0, Math.PI * 2);
       context.fill();
-      // Grass blades
       context.strokeStyle = PALETTE.groundDark;
-      context.lineWidth = 2.5;
+      context.lineWidth = 2.6;
+      context.lineCap = 'round';
       context.beginPath();
       context.moveTo(x + 14, FIELD.groundY + 2);
       context.lineTo(x + 10, FIELD.groundY - 7);
@@ -310,109 +430,337 @@ export function createRenderer(canvas) {
 
   function drawFarmer(state) {
     const stride = Math.sin(state.elapsed * 12);
-    const bob = Math.abs(stride) * -5;
-    const x = 22 + (LIVES - state.lives) * 26;
-    const y = FIELD.groundY - 8 + bob;
+    const bob = Math.abs(stride) * -5.5;
+    // Farmer visibly stalks closer across the yard as lives drop
+    const x = 34 + (LIVES - state.lives) * 44;
+    const y = FIELD.groundY - 6 + bob;
+    const cx = x + 32;
 
-    // Running legs
-    context.strokeStyle = PALETTE.farmerPants;
-    context.lineWidth = 9;
-    context.lineCap = 'round';
+    // Ground shadow
+    context.fillStyle = 'rgba(28,14,7,0.3)';
     context.beginPath();
-    context.moveTo(x + 18, y - 8);
-    context.lineTo(x + 14 + stride * 12, FIELD.groundY + 2);
-    context.moveTo(x + 32, y - 8);
-    context.lineTo(x + 36 - stride * 12, FIELD.groundY + 2);
-    context.stroke();
-
-    // Torso, apron, head, straw hat
-    rect(x + 8, y - 62, 34, 44, PALETTE.farmerShirt);
-    rect(x + 13, y - 40, 24, 34, '#fff3d6');
-    circle(x + 25, y - 74, 14, PALETTE.farmerSkin);
-    rect(x + 2, y - 92, 46, 8, PALETTE.farmerHat);
-    rect(x + 12, y - 108, 26, 18, PALETTE.farmerHat);
-    // Angry eye & brow
-    circle(x + 31, y - 75, 2.5, '#222');
-    context.strokeStyle = '#522';
-    context.lineWidth = 2.5;
-    context.beginPath();
-    context.moveTo(x + 25, y - 82);
-    context.lineTo(x + 35, y - 78);
-    context.stroke();
-
-    // Waving knife arm
-    const wave = Math.sin(state.elapsed * 10) * 6;
-    context.strokeStyle = PALETTE.farmerSkin;
-    context.lineWidth = 7;
-    context.beginPath();
-    context.moveTo(x + 40, y - 54);
-    context.lineTo(x + 62, y - 74 + wave);
-    context.stroke();
-    context.fillStyle = PALETTE.knife;
-    context.beginPath();
-    context.moveTo(x + 58, y - 80 + wave);
-    context.lineTo(x + 82, y - 94 + wave);
-    context.lineTo(x + 66, y - 70 + wave);
-    context.closePath();
+    context.ellipse(cx, FIELD.groundY + 5, 32, 7, 0, 0, Math.PI * 2);
     context.fill();
 
-    text('FARMER!', x + 26, y - 118, 15, '#fff8e7', 'center', true, true);
+    // Far arm pumping behind
+    const backSwing = -stride * 12;
+    context.save();
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.strokeStyle = '#9c2d1c';
+    context.lineWidth = 11;
+    context.beginPath();
+    context.moveTo(cx - 14, y - 62);
+    context.lineTo(cx - 26 + backSwing * 0.4, y - 38);
+    context.stroke();
+    circle(cx - 26 + backSwing * 0.4, y - 36, 6, '#dca57a');
+
+    // Back leg (darker denim + boot)
+    const backFootX = cx - 8 - stride * 15;
+    const backFootY = FIELD.groundY - Math.max(0, stride) * 6;
+    context.strokeStyle = '#25416b';
+    context.lineWidth = 13;
+    context.beginPath();
+    context.moveTo(cx - 6, y - 20);
+    context.lineTo(backFootX, backFootY - 6);
+    context.stroke();
+    roundRect(backFootX - 7, backFootY - 8, 19, 10, 4, '#361e11', INK, 2);
+
+    // Front leg (blue denim + boot)
+    const frontFootX = cx + 8 + stride * 15;
+    const frontFootY = FIELD.groundY - Math.max(0, -stride) * 6;
+    context.strokeStyle = '#335991';
+    context.lineWidth = 13;
+    context.beginPath();
+    context.moveTo(cx + 8, y - 20);
+    context.lineTo(frontFootX, frontFootY - 6);
+    context.stroke();
+    roundRect(frontFootX - 7, frontFootY - 8, 20, 10, 4, '#4a2a18', INK, 2);
+
+    // Torso: Red flannel shirt
+    roundRect(cx - 21, y - 70, 42, 48, 10, PALETTE.farmerShirt, INK, 2.5);
+    // Subtle flannel horizontal/vertical plaid check
+    context.strokeStyle = 'rgba(120,25,15,0.32)';
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(cx - 19, y - 55);
+    context.lineTo(cx + 19, y - 55);
+    context.moveTo(cx - 19, y - 42);
+    context.lineTo(cx + 19, y - 42);
+    context.stroke();
+
+    // Blue overalls & bib over shirt
+    roundRect(cx - 18, y - 47, 36, 32, 6, '#355c96', INK, 2.2);
+    // Overall straps
+    rect(cx - 15, y - 68, 7, 23, '#355c96');
+    rect(cx + 8, y - 68, 7, 23, '#355c96');
+    context.strokeStyle = INK;
+    context.lineWidth = 1.8;
+    context.strokeRect(cx - 15, y - 68, 7, 23);
+    context.strokeRect(cx + 8, y - 68, 7, 23);
+    // Brass buttons
+    circle(cx - 11.5, y - 45, 2.7, '#f0c04a');
+    circle(cx + 11.5, y - 45, 2.7, '#f0c04a');
+    // Stitched front chest pocket + denim waist seam
+    roundRect(cx - 9, y - 40, 18, 11, 3, '#294878', '#1a2f52', 1.5);
+    context.strokeStyle = 'rgba(240,192,74,0.45)';
+    context.lineWidth = 1.2;
+    context.beginPath();
+    context.moveTo(cx - 16, y - 24);
+    context.lineTo(cx + 16, y - 24);
+    context.stroke();
+
+    // Head
+    const hx = cx + 2;
+    const hy = y - 87;
+    circle(hx, hy, 18, PALETTE.farmerSkin);
+    context.strokeStyle = INK;
+    context.lineWidth = 2.5;
+    context.stroke();
+    // Ear
+    circle(hx - 16, hy + 2, 5, '#e2a67a');
+    context.stroke();
+
+    // Angry determined eyes glaring right toward the turkey
+    context.fillStyle = '#fff';
+    context.strokeStyle = INK;
+    context.lineWidth = 1.8;
+    context.beginPath();
+    context.ellipse(hx + 2, hy - 3, 4.5, 3.6, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    context.beginPath();
+    context.ellipse(hx + 12, hy - 3, 4.2, 3.5, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    circle(hx + 3.5, hy - 3, 2, '#1c120d');
+    circle(hx + 13.5, hy - 3, 2, '#1c120d');
+
+    // Heavy furrowed angry eyebrows
+    context.strokeStyle = '#4d2b16';
+    context.lineWidth = 3.2;
+    context.beginPath();
+    context.moveTo(hx - 4, hy - 10);
+    context.lineTo(hx + 6, hy - 6);
+    context.moveTo(hx + 16, hy - 10);
+    context.lineTo(hx + 8, hy - 6);
+    context.stroke();
+
+    // Rosy bulbous nose
+    circle(hx + 9, hy + 2, 4.5, '#e2986e');
+    context.strokeStyle = '#b46b45';
+    context.lineWidth = 1.4;
+    context.stroke();
+
+    // Gritted mouth scowl
+    context.strokeStyle = '#5c2218';
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(hx + 1, hy + 11);
+    context.lineTo(hx + 12, hy + 10);
+    context.stroke();
+
+    // Bushy handlebar moustache
+    context.fillStyle = '#623a1f';
+    context.strokeStyle = INK;
+    context.lineWidth = 1.8;
+    context.beginPath();
+    context.moveTo(hx + 8, hy + 4);
+    context.quadraticCurveTo(hx + 20, hy + 3, hx + 21, hy + 10);
+    context.quadraticCurveTo(hx + 14, hy + 12, hx + 8, hy + 8);
+    context.quadraticCurveTo(hx + 1, hy + 12, hx - 6, hy + 10);
+    context.quadraticCurveTo(hx - 4, hy + 3, hx + 8, hy + 4);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Straw hat (tilted forward slightly for determination)
+    context.save();
+    context.translate(hx - 1, hy - 14);
+    context.rotate(0.08);
+    // Crown
+    context.fillStyle = PALETTE.farmerHat;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.3;
+    context.beginPath();
+    context.moveTo(-16, 0);
+    context.quadraticCurveTo(-14, -22, 0, -22);
+    context.quadraticCurveTo(15, -22, 17, 0);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    // Red hatband
+    rect(-15, -6, 31, 6, '#b83522');
+    // Wide curved brim
+    context.fillStyle = '#efd073';
+    context.beginPath();
+    context.ellipse(1, 1, 29, 6.5, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    // Straw weave texture lines
+    context.strokeStyle = 'rgba(155,105,28,0.45)';
+    context.lineWidth = 1.6;
+    context.beginPath();
+    context.moveTo(-8, -14);
+    context.lineTo(-5, -9);
+    context.moveTo(5, -16);
+    context.lineTo(7, -10);
+    context.moveTo(26, -1);
+    context.lineTo(32, -4);
+    context.stroke();
+    context.restore();
+
+    // Knife-throwing front arm
+    const throwWave = Math.sin(state.elapsed * 8.5);
+    const shX = cx + 12;
+    const shY = y - 60;
+    const elX = shX + 16 + throwWave * 4;
+    const elY = shY - 6 - throwWave * 5;
+    const handX = elX + 16 + throwWave * 6;
+    const handY = elY - 18 - throwWave * 10;
+
+    // Red sleeve upper arm + forearm
+    context.strokeStyle = PALETTE.farmerShirt;
+    context.lineWidth = 11;
+    context.beginPath();
+    context.moveTo(shX, shY);
+    context.lineTo(elX, elY);
+    context.stroke();
+    context.strokeStyle = PALETTE.farmerSkin;
+    context.lineWidth = 8.5;
+    context.beginPath();
+    context.moveTo(elX, elY);
+    context.lineTo(handX, handY);
+    context.stroke();
+
+    // Gleaming carving knife in throwing hand
+    const kAngle = -0.75 + throwWave * 0.35;
+    context.save();
+    context.translate(handX, handY);
+    context.rotate(kAngle);
+    roundRect(-7, -4, 14, 8, 2, PALETTE.handle, INK, 1.8);
+    context.fillStyle = PALETTE.knife;
+    context.strokeStyle = INK;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(7, -5);
+    context.lineTo(34, -2);
+    context.lineTo(7, 6);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    context.strokeStyle = '#fff';
+    context.lineWidth = 1.8;
+    context.beginPath();
+    context.moveTo(9, -3);
+    context.lineTo(29, -1);
+    context.stroke();
+    context.restore();
+
+    circle(handX, handY, 6, PALETTE.farmerSkin);
+    context.strokeStyle = INK;
+    context.lineWidth = 1.8;
+    context.stroke();
+    context.restore();
+
+    // Crisp floating label
+    roundRect(cx - 38, y - 134, 76, 20, 10, 'rgba(36,18,11,0.78)', 'rgba(232,163,60,0.65)', 1.5);
+    text('FARMER!', cx, y - 119, 13, '#fff8e7', 'center', true);
   }
 
   function drawOven(state) {
-    const x = 1170;
+    const x = 1168;
     const y = FIELD.groundY;
     const flick = Math.sin(state.elapsed * 11) * 4 + Math.cos(state.elapsed * 17) * 2;
-    const heatBoost = state.lives === 1 ? 1.25 : 1;
+    const heatBoost = state.lives === 1 ? 1.2 : 1;
 
     // Warm light pool on ground
-    context.fillStyle = `rgba(255,140,45,${0.18 * heatBoost})`;
+    context.fillStyle = `rgba(255,140,45,${0.22 * heatBoost})`;
     context.beginPath();
-    context.ellipse(x - 16, y + 6, 86, 18, 0, 0, Math.PI * 2);
+    context.ellipse(x - 14, y + 6, 92, 19, 0, 0, Math.PI * 2);
     context.fill();
 
-    // Chimney & curling smoke
-    rect(x + 18, y - 134, 24, 38, PALETTE.ovenBrick);
+    // Chimney & layered curling smoke
+    roundRect(x + 18, y - 142, 26, 44, 3, PALETTE.ovenBrick, INK, 2.2);
+    roundRect(x + 14, y - 148, 34, 8, 3, '#4c2112', INK, 2);
     for (let i = 0; i < 3; i += 1) {
       const t = ((state.elapsed * 0.55 + i * 0.33) % 1);
-      const sx = x + 28 - t * 34 + Math.sin(state.elapsed * 2.5 + i) * 6;
-      const sy = y - 142 - t * 65;
-      circle(sx, sy, 8 + t * 11, `rgba(255,244,225,${0.65 * (1 - t)})`);
+      const sx = x + 30 - t * 36 + Math.sin(state.elapsed * 2.5 + i) * 6;
+      const sy = y - 154 - t * 65;
+      circle(sx, sy, 8 + t * 12, `rgba(255,244,225,${0.62 * (1 - t)})`);
     }
 
-    // Main brick body
-    roundRect(x - 62, y - 98, 124, 98, 10, PALETTE.oven, null);
-    rect(x - 66, y - 106, 132, 12, PALETTE.ovenBrick);
-    // Subtle brick texture
-    rect(x - 52, y - 86, 28, 8, PALETTE.ovenBrick);
-    rect(x + 22, y - 72, 28, 8, PALETTE.ovenBrick);
+    // Brick oven body + stone hearth plinth
+    roundRect(x - 64, y - 104, 128, 104, 12, PALETTE.oven, INK, 2.6);
+    roundRect(x - 70, y - 12, 140, 12, 4, '#562917', INK, 2.2);
+    roundRect(x - 68, y - 112, 136, 13, 5, PALETTE.ovenBrick, INK, 2.4);
 
-    // Oven mouth & flickering fire
-    context.fillStyle = '#2a120a';
+    // Staggered brick texture courses
+    const bricks = [
+      [-52, -92, 26, 9], [-18, -92, 28, 9], [20, -92, 30, 9],
+      [-56, -74, 18, 9], [36, -74, 20, 9],
+      [-54, -56, 16, 9], [38, -56, 18, 9],
+    ];
+    for (let i = 0; i < bricks.length; i += 1) {
+      const [bx, by, bw, bh] = bricks[i];
+      roundRect(x + bx, y + by, bw, bh, 2, PALETTE.ovenBrick, null);
+    }
+
+    // Keyed stone arch frame around oven mouth
+    context.fillStyle = '#5c2a17';
+    context.strokeStyle = INK;
+    context.lineWidth = 2.2;
     context.beginPath();
-    context.arc(x, y - 12, 34, Math.PI, 0);
-    context.lineTo(x + 34, y);
-    context.lineTo(x - 34, y);
+    context.arc(x, y - 18, 42, Math.PI, 0);
+    context.lineTo(x + 42, y - 10);
+    context.lineTo(x - 42, y - 10);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Dark interior mouth
+    context.fillStyle = '#240e07';
+    context.beginPath();
+    context.arc(x, y - 18, 33, Math.PI, 0);
+    context.lineTo(x + 33, y - 10);
+    context.lineTo(x - 33, y - 10);
+    context.closePath();
+    context.fill();
+
+    // Layered roaring fire
+    context.fillStyle = PALETTE.ovenFire;
+    context.beginPath();
+    context.arc(x, y - 22, (28 + flick * 0.8) * heatBoost, Math.PI, 0);
+    context.lineTo(x + 28, y - 10);
+    context.lineTo(x - 28, y - 10);
     context.closePath();
     context.fill();
 
     context.fillStyle = PALETTE.ovenGlow;
     context.beginPath();
-    context.arc(x, y - 24, (27 + flick) * heatBoost, Math.PI, 0);
-    context.lineTo(x + 27, y);
-    context.lineTo(x - 27, y);
+    context.arc(x, y - 19, (20 + flick * 0.6) * heatBoost, Math.PI, 0);
+    context.lineTo(x + 20, y - 10);
+    context.lineTo(x - 20, y - 10);
     context.closePath();
     context.fill();
 
-    context.fillStyle = PALETTE.ovenFire;
+    context.fillStyle = '#fff5b8';
     context.beginPath();
-    context.arc(x, y - 16, (18 + flick * 0.7) * heatBoost, Math.PI, 0);
-    context.lineTo(x + 18, y);
-    context.lineTo(x - 18, y);
+    context.arc(x, y - 15, (11 + flick * 0.4) * heatBoost, Math.PI, 0);
+    context.lineTo(x + 11, y - 10);
+    context.lineTo(x - 11, y - 10);
     context.closePath();
     context.fill();
 
-    // Floating oven embers
+    // Iron grill bars across bottom of mouth
+    context.strokeStyle = '#381a0f';
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(x - 32, y - 10);
+    context.lineTo(x + 32, y - 10);
+    context.stroke();
+
+    // Floating embers
     for (let i = 0; i < 4; i += 1) {
       const et = ((state.elapsed * 0.9 + i * 0.25) % 1);
       const ex = x - 14 + Math.sin(state.elapsed * 4 + i * 2) * 14;
@@ -420,7 +768,9 @@ export function createRenderer(canvas) {
       circle(ex, ey, 2.5 * (1 - et * 0.6), `rgba(255,215,90,${1 - et})`);
     }
 
-    text('OVEN', x, y - 114, 15, '#fff8e7', 'center', true, true);
+    // Crisp mounted plaque
+    roundRect(x - 30, y - 134, 60, 20, 6, 'rgba(36,18,11,0.85)', 'rgba(255,190,85,0.75)', 1.5);
+    text('OVEN', x, y - 119, 13, '#fff8e7', 'center', true);
   }
 
   function drawHazardShadow(item) {
@@ -443,18 +793,24 @@ export function createRenderer(canvas) {
       context.ellipse(cx, item.y + item.height / 2, item.width * 0.65, item.height * 0.7, 0, 0, Math.PI * 2);
       context.fill();
     }
-    // Handle + rivets
-    rect(item.x + item.width * 0.39, item.y, item.width * 0.22, handle, PALETTE.handle);
-    circle(cx, item.y + handle * 0.35, 2, '#d8b572');
-    circle(cx, item.y + handle * 0.7, 2, '#d8b572');
-    // Blade
+    // Walnut handle + brass bolster + rivets
+    const hw = Math.max(12, item.width * 0.24);
+    roundRect(cx - hw / 2, item.y, hw, handle, 3, PALETTE.handle, INK, 1.8);
+    rect(cx - hw * 0.65, item.y + handle - 3, hw * 1.3, 4, '#d8b572');
+    circle(cx, item.y + handle * 0.32, 2, '#d8b572');
+    circle(cx, item.y + handle * 0.62, 2, '#d8b572');
+
+    // Broad triangular carving blade with beveled split shading & edge glint
     context.fillStyle = PALETTE.knife;
+    context.strokeStyle = '#2a3440';
+    context.lineWidth = 2;
     context.beginPath();
     context.moveTo(item.x, item.y + handle);
     context.lineTo(item.x + item.width, item.y + handle);
     context.lineTo(cx, item.y + item.height);
     context.closePath();
     context.fill();
+
     context.fillStyle = PALETTE.knifeDark;
     context.beginPath();
     context.moveTo(cx, item.y + handle);
@@ -462,11 +818,19 @@ export function createRenderer(canvas) {
     context.lineTo(cx, item.y + item.height);
     context.closePath();
     context.fill();
-    context.strokeStyle = PALETTE.knifeEdge;
-    context.lineWidth = 2;
+
     context.beginPath();
-    context.moveTo(item.x + item.width * 0.22, item.y + handle + 4);
-    context.lineTo(cx, item.y + item.height - 4);
+    context.moveTo(item.x, item.y + handle);
+    context.lineTo(item.x + item.width, item.y + handle);
+    context.lineTo(cx, item.y + item.height);
+    context.closePath();
+    context.stroke();
+
+    context.strokeStyle = PALETTE.knifeEdge;
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(item.x + item.width * 0.16, item.y + handle + 3);
+    context.lineTo(cx - 1, item.y + item.height - 4);
     context.stroke();
   }
 
@@ -478,10 +842,19 @@ export function createRenderer(canvas) {
       context.ellipse(cx, item.y + item.height / 2, item.width * 0.62, item.height * 0.65, 0, 0, Math.PI * 2);
       context.fill();
     }
-    rect(cx - 8, item.y, 16, 16, PALETTE.handle);
-    roundRect(item.x, item.y + 14, item.width, item.height - 14, 5, PALETTE.knife, PALETTE.knifeDark, 2);
+    roundRect(cx - 8, item.y, 16, 17, 3, PALETTE.handle, INK, 1.8);
+    circle(cx, item.y + 6, 2, '#d8b572');
+    circle(cx, item.y + 12, 2, '#d8b572');
+
+    roundRect(item.x, item.y + 14, item.width, item.height - 14, 6, PALETTE.knife, '#2a3440', 2.2);
+    // Bevel & bright razor edge
+    rect(item.x + 3, item.y + 16, item.width - 6, 6, '#b7c3cf');
     rect(item.x + 3, item.y + item.height - 7, item.width - 6, 5, PALETTE.knifeEdge);
-    circle(item.x + item.width - 13, item.y + 24, 4, '#42291a');
+    // Hang hole with metal rim
+    circle(item.x + item.width - 13, item.y + 26, 4.5, '#3b2416');
+    context.strokeStyle = '#8b99a8';
+    context.lineWidth = 1.5;
+    context.stroke();
   }
 
   function drawSteakKnife(item, slowmo) {
@@ -493,14 +866,19 @@ export function createRenderer(canvas) {
     if (slowmo) {
       circle(0, 0, item.height * 0.58, 'rgba(99,226,255,0.22)');
     }
-    rect(-5, -item.height / 2, 10, 14, PALETTE.handle);
+    roundRect(-5, -item.height / 2, 10, 15, 2.5, PALETTE.handle, INK, 1.6);
+    circle(0, -item.height / 2 + 6, 1.6, '#d8b572');
     context.fillStyle = PALETTE.knife;
+    context.strokeStyle = '#2a3440';
+    context.lineWidth = 1.8;
     context.beginPath();
-    context.moveTo(-10, -item.height / 2 + 14);
-    context.lineTo(10, -item.height / 2 + 14);
+    context.moveTo(-9, -item.height / 2 + 14);
+    context.lineTo(9, -item.height / 2 + 14);
     context.lineTo(0, item.height / 2);
     context.closePath();
     context.fill();
+    context.stroke();
+
     context.strokeStyle = PALETTE.knifeEdge;
     context.lineWidth = 2;
     context.beginPath();
@@ -516,53 +894,78 @@ export function createRenderer(canvas) {
       const pulse = 0.65 + 0.35 * Math.sin(elapsed * 28);
       context.save();
       context.setLineDash([7, 7]);
-      context.strokeStyle = `rgba(255,95,70,${0.45 * pulse})`;
-      context.lineWidth = 2;
+      context.strokeStyle = `rgba(255,95,70,${0.55 * pulse})`;
+      context.lineWidth = 2.4;
       context.beginPath();
       context.moveTo(cx, 66);
       context.lineTo(cx, FIELD.groundY);
       context.stroke();
       context.restore();
-      circle(cx, 82, 15, `rgba(229,83,75,${0.9 * pulse})`);
+      circle(cx, 82, 16, `rgba(229,83,75,${0.95 * pulse})`);
+      context.strokeStyle = '#fff8e7';
+      context.lineWidth = 2;
+      context.stroke();
       text('!', cx, 89, 20, '#fff8e7', 'center', true);
       return;
     }
     if (slowmo) {
       circle(cx, item.y + item.height / 2, 24, 'rgba(99,226,255,0.22)');
     }
-    rect(cx - 4, item.y, 8, 16, PALETTE.handle);
-    rect(cx - 9, item.y + 15, 18, 6, PALETTE.knifeDark);
+    roundRect(cx - 4.5, item.y, 9, 16, 2.5, PALETTE.handle, INK, 1.5);
+    roundRect(cx - 10, item.y + 14, 20, 7, 2.5, PALETTE.knifeDark, '#2a3440', 1.6);
     for (let t = -1; t <= 1; t += 1) {
-      rect(cx + t * 7 - 1.5, item.y + 20, 3, item.height - 20, PALETTE.knifeEdge);
+      roundRect(cx + t * 7 - 1.8, item.y + 20, 3.6, item.height - 20, 1.5, PALETTE.knifeEdge, '#556578', 1);
     }
   }
 
   function drawCorn(item, elapsed) {
     const cx = item.x + item.width / 2;
     const cy = item.y + item.height / 2 + Math.sin(elapsed * 5 + item.bobPhase) * 2.5;
-    context.fillStyle = PALETTE.cornHusk;
+    // Silk tassel at top
+    context.strokeStyle = '#c47b2b';
+    context.lineWidth = 1.6;
     context.beginPath();
-    context.moveTo(cx - 9, cy + 10);
-    context.lineTo(cx - 16, cy + 21);
-    context.lineTo(cx - 3, cy + 15);
-    context.closePath();
-    context.fill();
-    context.beginPath();
-    context.moveTo(cx + 9, cy + 10);
-    context.lineTo(cx + 16, cy + 21);
-    context.lineTo(cx + 3, cy + 15);
-    context.closePath();
-    context.fill();
+    context.moveTo(cx, cy - 14);
+    context.lineTo(cx - 3, cy - 20);
+    context.moveTo(cx + 1, cy - 14);
+    context.lineTo(cx + 4, cy - 19);
+    context.stroke();
+
+    // Plump golden cob with outline
     context.fillStyle = PALETTE.corn;
+    context.strokeStyle = '#6a4308';
+    context.lineWidth = 2;
     context.beginPath();
-    context.ellipse(cx, cy, 11, 15, 0, 0, Math.PI * 2);
+    context.ellipse(cx, cy, 10.5, 15.5, 0, 0, Math.PI * 2);
     context.fill();
+    context.stroke();
+
+    // Kernel grid texture
     context.fillStyle = PALETTE.cornDark;
     for (let r = -1; r <= 1; r += 1) {
-      context.beginPath();
-      context.ellipse(cx, cy + r * 7, 8, 2.2, 0, 0, Math.PI * 2);
-      context.fill();
+      for (let k = -1; k <= 1; k += 1) {
+        circle(cx + k * 4.4, cy + r * 6.2, 2, r === 0 && k === 0 ? '#fff4b5' : PALETTE.cornDark);
+      }
     }
+
+    // Layered green husks wrapping the bottom
+    context.fillStyle = PALETTE.cornHusk;
+    context.strokeStyle = '#2d571b';
+    context.lineWidth = 1.6;
+    context.beginPath();
+    context.moveTo(cx - 2, cy + 16);
+    context.quadraticCurveTo(cx - 15, cy + 14, cx - 16, cy + 3);
+    context.quadraticCurveTo(cx - 8, cy + 9, cx - 4, cy + 12);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    context.beginPath();
+    context.moveTo(cx + 2, cy + 16);
+    context.quadraticCurveTo(cx + 15, cy + 14, cx + 16, cy + 3);
+    context.quadraticCurveTo(cx + 8, cy + 9, cx + 4, cy + 12);
+    context.closePath();
+    context.fill();
+    context.stroke();
   }
 
   function drawGoldCorn(item, elapsed) {
@@ -570,36 +973,65 @@ export function createRenderer(canvas) {
     const cy = item.y + item.height / 2 + Math.sin(elapsed * 5 + item.bobPhase) * 2.5;
     const pulse = 1 + 0.08 * Math.sin(elapsed * 8);
     circle(cx, cy, 34 * pulse, 'rgba(255,215,0,0.34)');
+
     context.fillStyle = PALETTE.goldCornDark;
+    context.strokeStyle = '#6e4900';
+    context.lineWidth = 2.2;
     context.beginPath();
-    context.ellipse(cx, cy, 17, 23, 0, 0, Math.PI * 2);
+    context.ellipse(cx, cy, 16, 22, 0, 0, Math.PI * 2);
     context.fill();
+    context.stroke();
+
     context.fillStyle = PALETTE.goldCorn;
     context.beginPath();
-    context.ellipse(cx, cy, 14, 20, 0, 0, Math.PI * 2);
+    context.ellipse(cx - 1, cy - 1, 12.5, 18, 0, 0, Math.PI * 2);
     context.fill();
-    context.fillStyle = '#fff5c8';
+
+    context.fillStyle = '#fff9d6';
     for (let r = -1; r <= 1; r += 1) {
-      context.beginPath();
-      context.ellipse(cx, cy + r * 10, 10, 2.8, 0, 0, Math.PI * 2);
-      context.fill();
+      for (let k = -1; k <= 1; k += 1) {
+        circle(cx + k * 5.2, cy + r * 7.8, 2.3, '#fff9d6');
+      }
     }
+
+    // Golden-green husks
+    context.fillStyle = '#82be3c';
+    context.strokeStyle = '#3b6414';
+    context.lineWidth = 1.6;
+    context.beginPath();
+    context.moveTo(cx - 2, cy + 21);
+    context.quadraticCurveTo(cx - 20, cy + 18, cx - 21, cy + 5);
+    context.quadraticCurveTo(cx - 10, cy + 13, cx - 4, cy + 16);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    context.beginPath();
+    context.moveTo(cx + 2, cy + 21);
+    context.quadraticCurveTo(cx + 20, cy + 18, cx + 21, cy + 5);
+    context.quadraticCurveTo(cx + 10, cy + 13, cx + 4, cy + 16);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
     text('+50', cx, cy - 28, 18, PALETTE.goldCorn, 'center', true, true);
   }
 
   function drawShield(item, elapsed) {
     const cx = item.x + item.width / 2;
     const cy = item.y + item.height / 2 + Math.sin(elapsed * 4.5 + item.bobPhase) * 2.5;
-    circle(cx, cy, 26, 'rgba(255,248,231,0.22)');
-    context.strokeStyle = 'rgba(255,248,231,0.9)';
+    circle(cx, cy, 26, 'rgba(255,248,231,0.24)');
+    context.strokeStyle = 'rgba(255,248,231,0.92)';
     context.lineWidth = 3;
     context.beginPath();
     context.arc(cx, cy, 23, 0, Math.PI * 2);
     context.stroke();
     context.fillStyle = PALETTE.feather;
+    context.strokeStyle = '#b9881d';
+    context.lineWidth = 1.8;
     context.beginPath();
     context.ellipse(cx, cy, 8.5, 17, -0.5, 0, Math.PI * 2);
     context.fill();
+    context.stroke();
     context.strokeStyle = PALETTE.featherQuill;
     context.lineWidth = 2;
     context.beginPath();
@@ -619,15 +1051,15 @@ export function createRenderer(canvas) {
     context.stroke();
     context.fillStyle = PALETTE.slowmoDark;
     context.beginPath();
-    context.ellipse(cx, cy, 12, 17, 0, 0, Math.PI * 2);
+    context.ellipse(cx, cy, 12.5, 17, 0, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = PALETTE.slowmo;
     context.beginPath();
-    context.ellipse(cx, cy, 9, 14, 0, 0, Math.PI * 2);
+    context.ellipse(cx, cy, 9.5, 14, 0, 0, Math.PI * 2);
     context.fill();
-    // Clock hands inside
     context.strokeStyle = '#fff';
     context.lineWidth = 2.2;
+    context.lineCap = 'round';
     context.beginPath();
     context.moveTo(cx, cy);
     context.lineTo(cx, cy - 8);
@@ -642,12 +1074,98 @@ export function createRenderer(canvas) {
     const cy = item.y + item.height / 2 + Math.sin(elapsed * 5 + item.bobPhase) * 2.5;
     circle(cx, cy, 22, 'rgba(255,93,108,0.25)');
     context.fillStyle = PALETTE.heart;
+    context.strokeStyle = '#8b1420';
+    context.lineWidth = 2;
     context.beginPath();
     context.moveTo(cx, cy + 12);
     context.bezierCurveTo(cx - 18, cy - 2, cx - 10, cy - 16, cx, cy - 6);
     context.bezierCurveTo(cx + 10, cy - 16, cx + 18, cy - 2, cx, cy + 12);
     context.fill();
+    context.stroke();
+    circle(cx - 5, cy - 5, 2.5, 'rgba(255,255,255,0.55)');
     text('+1♥', cx, cy - 22, 15, '#fff', 'center', true, true);
+  }
+
+  /** Find normalized look vector in the turkey's local facing frame toward the nearest hazard. */
+  function findLookTarget(player, state, cx, headY, dir) {
+    let bestDist = Infinity;
+    let bestDx = 0.5;
+    let bestDy = -0.2;
+    for (let i = 0; i < state.items.length; i += 1) {
+      const it = state.items[i];
+      if (!it.active || !isHazard(it.kind) || it.warnTimer > 0) continue;
+      const ix = it.x + it.width / 2;
+      const iy = it.y + it.height / 2;
+      const dx = ix - cx;
+      const dy = iy - headY;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist) {
+        bestDist = d2;
+        bestDx = dx * dir;
+        bestDy = dy;
+      }
+    }
+    const len = Math.hypot(bestDx, bestDy) || 1;
+    return { lx: bestDx / len, ly: bestDy / len };
+  }
+
+  function drawTurkeyFoot(x, y, strideLift, color, outline) {
+    context.save();
+    context.translate(x, y);
+    context.rotate(strideLift * 0.25);
+    context.strokeStyle = outline;
+    context.lineWidth = 5.6;
+    context.lineCap = 'round';
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.lineTo(10, 1);
+    context.moveTo(0, 0);
+    context.lineTo(7, -4);
+    context.moveTo(0, 0);
+    context.lineTo(-5, 1);
+    context.stroke();
+    context.strokeStyle = color;
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.lineTo(10, 1);
+    context.moveTo(0, 0);
+    context.lineTo(7, -4);
+    context.moveTo(0, 0);
+    context.lineTo(-5, 1);
+    context.stroke();
+    context.restore();
+  }
+
+  function drawFeatherPaddle(length, halfWidth, fill, flip) {
+    context.fillStyle = fill;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.2;
+    context.beginPath();
+    context.moveTo(0, 0);
+    context.bezierCurveTo(-halfWidth * 0.7, -length * 0.35, -halfWidth, -length * 0.85, 0, -length);
+    context.bezierCurveTo(halfWidth, -length * 0.85, halfWidth * 0.7, -length * 0.35, 0, 0);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Cream band & dark eye tip
+    context.fillStyle = '#fff1d0';
+    context.beginPath();
+    context.ellipse(0, -length * 0.78, halfWidth * 0.62, length * 0.12, 0, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#3d190c';
+    context.beginPath();
+    context.ellipse(0, -length * 0.86, halfWidth * 0.36, length * 0.06, 0, 0, Math.PI * 2);
+    context.fill();
+
+    // Central quill shaft
+    context.strokeStyle = 'rgba(255,244,218,0.45)';
+    context.lineWidth = 1.4;
+    context.beginPath();
+    context.moveTo(0, -4);
+    context.lineTo(0, -length * 0.68 * (flip || 1));
+    context.stroke();
   }
 
   function drawTurkey(player, state) {
@@ -656,75 +1174,297 @@ export function createRenderer(canvas) {
     const baseY = ground + player.hopY;
     const dir = player.facing || 1;
     const stride = Math.sin(player.stride);
-    const wingFlap = Math.sin(state.elapsed * (player.nearDanger ? 26 : 12)) * 5;
+    const panic = player.nearDanger || state.lives === 1;
+    const proud = player.proudTimer > 0 && !panic && state.lives > 0;
+    const knocked = state.lives === 0;
+    const flapSpeed = panic ? 28 : proud ? 18 : 12;
+    const wingFlap = Math.sin(state.elapsed * flapSpeed);
+    const { lx, ly } = findLookTarget(player, state, cx, baseY - 62, dir);
 
     // Ground shadow beneath turkey
-    const shadowScale = Math.max(0.65, 1 + player.hopY / 80);
-    context.fillStyle = 'rgba(30,15,8,0.28)';
+    const shadowScale = Math.max(0.62, 1 + player.hopY / 85);
+    context.fillStyle = 'rgba(28,14,7,0.3)';
     context.beginPath();
-    context.ellipse(cx, ground + 6, 30 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+    context.ellipse(cx, ground + 6, 36 * shadowScale, 7.5 * shadowScale, 0, 0, Math.PI * 2);
     context.fill();
 
     context.save();
     context.translate(cx, baseY);
-    context.rotate(player.lean);
+    context.rotate(knocked ? -0.18 * dir : player.lean);
     context.scale(player.squashX * dir, player.squashY);
 
-    // Legs (animated stride)
-    context.strokeStyle = '#f2a33c';
-    context.lineWidth = 4.2;
+    // Far running leg
+    const farFootX = -8 - stride * 12;
+    const farFootY = 2 - Math.max(0, stride) * 7;
     context.lineCap = 'round';
+    context.strokeStyle = '#8b3e07';
+    context.lineWidth = 7;
     context.beginPath();
-    context.moveTo(-8, -6);
-    context.lineTo(-10 + stride * 10, 6);
-    context.moveTo(8, -6);
-    context.lineTo(10 - stride * 10, 6);
+    context.moveTo(-4, -12);
+    context.lineTo(farFootX - 3, -3);
+    context.lineTo(farFootX, farFootY);
     context.stroke();
+    context.strokeStyle = '#db7c19';
+    context.lineWidth = 4.2;
+    context.stroke();
+    drawTurkeyFoot(farFootX, farFootY, -stride, '#db7c19', '#8b3e07');
 
-    // 5 fanned tail feathers
-    for (let i = 0; i < 5; i += 1) {
-      const angle = Math.PI + (i / 4) * Math.PI + Math.sin(state.elapsed * 6 + i) * 0.04;
-      const tx = -4 + Math.cos(angle) * 33;
-      const ty = -22 + Math.sin(angle) * 33;
-      context.fillStyle = PALETTE.tail[i];
-      context.beginPath();
-      context.ellipse(tx, ty, 12, 22, angle - Math.PI / 2, 0, Math.PI * 2);
-      context.fill();
-      circle(tx, ty - 7, 3.6, '#fff8e7');
+    // Layered fan tail feathers (outer row of 7 + inner row of 5)
+    const flare = panic ? 0.08 : 0;
+    context.save();
+    context.translate(-12, -26);
+    for (let i = 0; i < TAIL_OUTER.length; i += 1) {
+      const t = i / (TAIL_OUTER.length - 1);
+      const ang = -1.68 + t * (1.76 + flare) + Math.sin(state.elapsed * 6 + i) * 0.03;
+      context.save();
+      context.rotate(ang);
+      drawFeatherPaddle(47 + (i % 2) * 3, 10.5, TAIL_OUTER[i], 1);
+      context.restore();
     }
+    for (let i = 0; i < TAIL_INNER.length; i += 1) {
+      const t = i / (TAIL_INNER.length - 1);
+      const ang = -1.48 + t * 1.38 + Math.sin(state.elapsed * 7 + i * 0.7) * 0.03;
+      context.save();
+      context.rotate(ang);
+      drawFeatherPaddle(31, 8.5, TAIL_INNER[i], 1);
+      context.restore();
+    }
+    context.restore();
 
-    // Plump body & flapping wing
-    context.fillStyle = PALETTE.player;
+    // Plump brown body with sculpted chest & rump
+    const bodyGrad = context.createRadialGradient(8, -32, 6, 0, -24, 34);
+    bodyGrad.addColorStop(0, '#ac6435');
+    bodyGrad.addColorStop(0.55, '#824420');
+    bodyGrad.addColorStop(1, '#542811');
+    context.fillStyle = bodyGrad;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.8;
     context.beginPath();
-    context.ellipse(0, -20, 27, 19, 0, 0, Math.PI * 2);
-    context.fill();
-    context.fillStyle = PALETTE.playerLight;
-    context.beginPath();
-    context.ellipse(-6, -18 + wingFlap * 0.35, 13, 8.5, -0.35 + wingFlap * 0.05, 0, Math.PI * 2);
-    context.fill();
-
-    // Head, beak, wattle, eye
-    circle(15, -46, 11.5, PALETTE.head);
-    context.fillStyle = PALETTE.beak;
-    context.beginPath();
-    context.moveTo(25, -48);
-    context.lineTo(36, -44);
-    context.lineTo(25, -40);
+    context.moveTo(-26, -24);
+    context.bezierCurveTo(-30, -42, -10, -50, 12, -45);
+    context.bezierCurveTo(28, -42, 32, -24, 24, -12);
+    context.bezierCurveTo(14, -4, -16, -4, -26, -24);
     context.closePath();
     context.fill();
-    context.fillStyle = PALETTE.wattle;
+    context.stroke();
+
+    // Warm breast patch & scalloped feather texture arcs
+    context.fillStyle = 'rgba(210,142,88,0.34)';
     context.beginPath();
-    context.ellipse(19, -35 + Math.sin(state.elapsed * 10) * 1.2, 4, 8, 0, 0, Math.PI * 2);
+    context.ellipse(15, -24, 11, 14, 0.25, 0, Math.PI * 2);
     context.fill();
 
-    // Expressive eye (wider when near danger or on last life)
-    const panic = player.nearDanger || state.lives === 1;
+    context.strokeStyle = '#4c220e';
+    context.lineWidth = 2;
+    const scallops = [
+      [-10, -28], [-1, -28], [8, -28],
+      [-14, -20], [-4, -20], [6, -20], [15, -21],
+      [-6, -13], [4, -13],
+    ];
+    for (let i = 0; i < scallops.length; i += 1) {
+      const [fx, fy] = scallops[i];
+      context.beginPath();
+      context.arc(fx, fy, 4.6, 0.15, Math.PI - 0.15);
+      context.stroke();
+    }
+
+    // Near running orange leg
+    const nearFootX = 6 + stride * 12;
+    const nearFootY = 3 - Math.max(0, -stride) * 7;
+    context.strokeStyle = '#9b4608';
+    context.lineWidth = 7.4;
+    context.beginPath();
+    context.moveTo(5, -12);
+    context.lineTo(nearFootX - 3, -3);
+    context.lineTo(nearFootX, nearFootY);
+    context.stroke();
+    context.strokeStyle = '#f79c24';
+    context.lineWidth = 4.5;
+    context.stroke();
+    drawTurkeyFoot(nearFootX, nearFootY, stride, '#f79c24', '#9b4608');
+
+    // Flapping wing on flank
+    context.save();
+    context.translate(-2, -29);
+    context.rotate((proud ? -0.35 : 0) + wingFlap * (panic ? 0.34 : 0.2));
+    context.fillStyle = '#975229';
+    context.strokeStyle = INK;
+    context.lineWidth = 2.4;
+    context.beginPath();
+    context.moveTo(6, -5);
+    context.bezierCurveTo(-8, -11, -25, -4, -23, 6);
+    context.bezierCurveTo(-18, 12, -10, 12, -5, 9);
+    context.bezierCurveTo(-1, 11, 6, 7, 6, -5);
+    context.closePath();
+    context.fill();
+    context.stroke();
+    // Lighter wing covert highlight
+    context.fillStyle = '#bd7545';
+    context.beginPath();
+    context.ellipse(-6, 0, 9, 4.2, -0.2, 0, Math.PI * 2);
+    context.fill();
+    context.restore();
+
+    // Neck collar tuft
+    context.fillStyle = '#e7c69c';
+    context.strokeStyle = INK;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(4, -44);
+    context.lineTo(9, -39);
+    context.lineTo(15, -43);
+    context.lineTo(20, -38);
+    context.lineTo(24, -45);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Pale turkey neck & head
+    context.fillStyle = PALETTE.head;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.5;
+    context.beginPath();
+    context.moveTo(7, -43);
+    context.quadraticCurveTo(6, -61, 12, -68);
+    context.arc(17, -61, 13.5, Math.PI * 1.15, Math.PI * 0.28);
+    context.quadraticCurveTo(22, -48, 22, -43);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Subtle neck shading & caruncle bumps
+    circle(13, -47, 2.8, '#e86a62');
+    circle(17, -45, 2.4, '#e86a62');
+
+    // Red bouncy wattle under chin
+    const wattleSwing = Math.sin(state.elapsed * 11 + player.stride * 0.5) * 2.2;
+    context.fillStyle = PALETTE.wattle;
+    context.strokeStyle = INK;
+    context.lineWidth = 2.1;
+    context.beginPath();
+    context.ellipse(22 + wattleSwing * 0.3, -45, 4.8, 9.5, -0.15 + wattleSwing * 0.04, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+    circle(21 + wattleSwing * 0.3, -48, 1.6, '#ff8f87');
+
+    // Yellow beak (opens wide in squawk when panicked, proud grin on pickup)
+    const jawDrop = panic ? 5.5 : 0;
+    context.fillStyle = '#d98916';
+    context.strokeStyle = INK;
+    context.lineWidth = 2.1;
+    // Lower mandible
+    context.beginPath();
+    context.moveTo(27, -57);
+    context.lineTo(39, -54 + jawDrop);
+    context.lineTo(27, -51 + jawDrop * 0.7);
+    context.closePath();
+    context.fill();
+    context.stroke();
     if (panic) {
-      circle(18, -49, 4.2, '#fff');
-      circle(19, -49, 2, '#111');
+      context.fillStyle = '#6b1818';
+      context.beginPath();
+      context.moveTo(28, -57);
+      context.lineTo(37, -55);
+      context.lineTo(36, -51);
+      context.closePath();
+      context.fill();
+    }
+    // Upper mandible
+    context.fillStyle = PALETTE.beak;
+    context.beginPath();
+    context.moveTo(26, -63);
+    context.quadraticCurveTo(38, -62, 42, -55);
+    context.lineTo(26, -56);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Fleshy red snood draping over upper beak
+    context.fillStyle = '#dc3933';
+    context.strokeStyle = INK;
+    context.lineWidth = 1.8;
+    context.beginPath();
+    context.moveTo(24, -67);
+    context.quadraticCurveTo(33, -68, 32, -59);
+    context.quadraticCurveTo(28, -58, 26, -63);
+    context.closePath();
+    context.fill();
+    context.stroke();
+
+    // Expressive white eyes with danger-tracking pupils
+    const eyeScale = panic ? 1.18 : 1;
+    // Far eye peek
+    context.fillStyle = '#fff';
+    context.strokeStyle = INK;
+    context.lineWidth = 2;
+    context.beginPath();
+    context.ellipse(23.5, -65, 4.2 * eyeScale, 5.1 * eyeScale, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+
+    // Main front eye
+    context.beginPath();
+    context.ellipse(16, -64, 6.2 * eyeScale, 7.2 * eyeScale, 0, 0, Math.PI * 2);
+    context.fill();
+    context.stroke();
+
+    if (knocked) {
+      // Dizzy X eyes when caught
+      context.strokeStyle = INK;
+      context.lineWidth = 2.2;
+      context.beginPath();
+      context.moveTo(13, -67);
+      context.lineTo(19, -61);
+      context.moveTo(19, -67);
+      context.lineTo(13, -61);
+      context.stroke();
+    } else if (proud) {
+      // Proud confident pupils + rosy cheek + happy brow + sparkle
+      circle(17.5, -64, 3.2, '#140c08');
+      circle(18.6, -65.5, 1.3, '#fff');
+      circle(24.5, -65, 2.3, '#140c08');
+      circle(25.2, -66, 0.9, '#fff');
+      // Confident tilted eyebrows
+      context.strokeStyle = INK;
+      context.lineWidth = 2.4;
+      context.beginPath();
+      context.moveTo(10, -72);
+      context.lineTo(20, -70);
+      context.stroke();
+      // Rosy proud cheek
+      circle(14, -55, 3.2, 'rgba(255,110,105,0.55)');
     } else {
-      circle(18, -49, 2.7, '#222');
-      circle(19, -50, 0.9, '#fff');
+      // Pupils look directly at nearest danger (or ahead if safe)
+      const pOffX = lx * (panic ? 2.6 : 2.3);
+      const pOffY = ly * (panic ? 3.0 : 2.5);
+      const pRadius = panic ? 2.2 : 3.1;
+      circle(16 + pOffX, -64 + pOffY, pRadius, '#120a07');
+      circle(16.8 + pOffX, -65 + pOffY, panic ? 0.9 : 1.2, '#fff');
+      circle(23.5 + pOffX * 0.7, -65 + pOffY * 0.7, pRadius * 0.72, '#120a07');
+
+      // Worried vs determined eyebrows
+      context.strokeStyle = INK;
+      context.lineWidth = 2.3;
+      context.beginPath();
+      if (panic) {
+        context.moveTo(10, -71);
+        context.lineTo(19, -74);
+        // Sweat drop near brow
+        context.stroke();
+        context.fillStyle = '#6fe5ff';
+        context.strokeStyle = '#1b6d8a';
+        context.lineWidth = 1.4;
+        context.beginPath();
+        context.moveTo(4, -73);
+        context.quadraticCurveTo(0, -65, 4, -63);
+        context.quadraticCurveTo(8, -65, 4, -73);
+        context.fill();
+        context.stroke();
+      } else {
+        context.moveTo(10, -73);
+        context.lineTo(21, -70);
+        context.stroke();
+      }
     }
 
     context.restore();
@@ -732,11 +1472,11 @@ export function createRenderer(canvas) {
     // Active Feather Shield bubble
     if (state.shield) {
       const pulse = 1 + 0.04 * Math.sin(state.elapsed * 7);
-      context.strokeStyle = 'rgba(255,248,231,0.85)';
-      context.lineWidth = 3;
+      context.strokeStyle = 'rgba(255,248,231,0.88)';
+      context.lineWidth = 3.2;
       context.fillStyle = 'rgba(255,248,231,0.14)';
       context.beginPath();
-      context.arc(cx, baseY - 26, 46 * pulse, 0, Math.PI * 2);
+      context.arc(cx, baseY - 34, 54 * pulse, 0, Math.PI * 2);
       context.fill();
       context.stroke();
     }
@@ -809,20 +1549,18 @@ export function createRenderer(canvas) {
     }
 
     const player = state.player;
-    if (player.invulnerable === 0 || Math.floor(player.invulnerable * 12) % 2 === 1) {
+    if (state.lives === 0 || player.invulnerable === 0 || Math.floor(player.invulnerable * 12) % 2 === 1) {
       drawTurkey(player, state);
     }
 
     drawParticles(state);
 
-    // Slow-mo subtle frost vignette
     if (slowmo) {
       context.strokeStyle = 'rgba(99,226,255,0.45)';
       context.lineWidth = 10;
       context.strokeRect(5, 5, FIELD.width - 10, FIELD.height - 10);
     }
 
-    // Hit / Gold screen flash
     if (state.flash > 0) {
       context.save();
       context.globalAlpha = Math.min(0.45, state.flash);
@@ -830,244 +1568,22 @@ export function createRenderer(canvas) {
       context.restore();
     }
 
-    // Celebratory level-up / milestone banner
     if (state.bannerTimer > 0 && state.bannerText) {
       const alpha = Math.min(1, state.bannerTimer * 1.4);
       context.save();
       context.globalAlpha = alpha;
-      roundRect(FIELD.width / 2 - 200, 74, 400, 68, 12, 'rgba(35,20,14,0.82)', PALETTE.panelEdge, 2.5);
+      roundRect(FIELD.width / 2 - 200, 74, 400, 68, 12, 'rgba(35,20,14,0.86)', PALETTE.panelEdge, 2.5);
       text(state.bannerText, FIELD.width / 2, 106, 26, PALETTE.goldCorn, 'center', true, true);
       text(state.bannerSub, FIELD.width / 2, 130, 16, PALETTE.text, 'center', false, false);
       context.restore();
     }
   }
 
-  function drawHud(state, muted) {
-    rect(0, 0, FIELD.width, 58, 'rgba(35,20,14,0.68)');
-    rect(0, 56, FIELD.width, 2, 'rgba(232,163,60,0.4)');
-    context.textBaseline = 'middle';
-
-    text(`Score ${state.score}`, 22, 29, 26, PALETTE.text, 'left', true);
-
-    // Combo multiplier badge
-    const mult = comboMultiplier(state.combo);
-    if (state.combo >= 2) {
-      const ratio = Math.max(0, state.comboTimer / COMBO.window);
-      roundRect(200, 11, 128, 36, 8, 'rgba(232,163,60,0.2)', PALETTE.goldCorn, 2);
-      text(`x${mult} COMBO (${state.combo})`, 264, 25, 15, PALETTE.goldCorn, 'center', true);
-      rect(208, 39, 112 * ratio, 4, PALETTE.goldCorn);
-    }
-
-    text(`${state.distance} m`, 495, 29, 24, PALETTE.text, 'center', true);
-    text(`Level ${state.level}`, 655, 29, 24, PALETTE.muted, 'center', true);
-
-    // Active power-ups
-    let px = 760;
-    if (state.shield) {
-      roundRect(px, 12, 92, 34, 8, 'rgba(255,248,231,0.16)', PALETTE.feather, 2);
-      text('SHIELD', px + 46, 29, 15, PALETTE.feather, 'center', true);
-      px += 102;
-    }
-    if (state.slowmoLeft > 0) {
-      const ratio = Math.max(0, state.slowmoLeft / SLOWMO.duration);
-      roundRect(px, 12, 108, 34, 8, 'rgba(99,226,255,0.18)', PALETTE.slowmo, 2);
-      text('SLOW-MO', px + 54, 24, 14, PALETTE.slowmo, 'center', true);
-      rect(px + 8, 38, 92 * ratio, 4, PALETTE.slowmo);
-    }
-
-    // Lives
-    const firstLife = 1072;
-    for (let life = 0; life < LIVES; life += 1) {
-      const lx = firstLife + life * (LIFE_SIZE + LIFE_GAP);
-      const ly = 20;
-      context.fillStyle = life < state.lives ? '#e5534b' : 'rgba(255,248,231,0.22)';
-      context.beginPath();
-      context.moveTo(lx + 10, ly + 18);
-      context.bezierCurveTo(lx - 4, ly + 6, lx + 2, ly - 2, lx + 10, ly + 6);
-      context.bezierCurveTo(lx + 18, ly - 2, lx + 24, ly + 6, lx + 10, ly + 18);
-      context.fill();
-    }
-
-    // Mute button (M) - vector speaker icon
-    roundRect(BTN_MUTE.x, BTN_MUTE.y, BTN_MUTE.w, BTN_MUTE.h, 7, 'rgba(255,248,231,0.1)', 'rgba(255,217,160,0.45)', 1.5);
-    const mx = BTN_MUTE.x + 11;
-    const my = BTN_MUTE.y + 17;
-    context.fillStyle = muted ? PALETTE.muted : PALETTE.text;
-    context.beginPath();
-    context.moveTo(mx - 4, my - 3);
-    context.lineTo(mx, my - 3);
-    context.lineTo(mx + 6, my - 8);
-    context.lineTo(mx + 6, my + 8);
-    context.lineTo(mx, my + 3);
-    context.lineTo(mx - 4, my + 3);
-    context.closePath();
-    context.fill();
-    context.strokeStyle = muted ? '#ff7666' : PALETTE.corn;
-    context.lineWidth = 2;
-    context.lineCap = 'round';
-    context.beginPath();
-    if (muted) {
-      context.moveTo(mx + 10, my - 5);
-      context.lineTo(mx + 17, my + 5);
-      context.moveTo(mx + 17, my - 5);
-      context.lineTo(mx + 10, my + 5);
-    } else {
-      context.arc(mx + 7, my, 4.5, -0.75, 0.75);
-      context.stroke();
-      context.beginPath();
-      context.arc(mx + 7, my, 8.5, -0.75, 0.75);
-    }
-    context.stroke();
-
-    // Pause button (P) - vector pause bars
-    roundRect(BTN_PAUSE.x, BTN_PAUSE.y, BTN_PAUSE.w, BTN_PAUSE.h, 7, 'rgba(255,248,231,0.1)', 'rgba(255,217,160,0.45)', 1.5);
-    rect(BTN_PAUSE.x + 12, BTN_PAUSE.y + 9, 4.5, 16, PALETTE.text);
-    rect(BTN_PAUSE.x + 20, BTN_PAUSE.y + 9, 4.5, 16, PALETTE.text);
-
-    context.textBaseline = 'alphabetic';
-  }
-
-  function drawTitlePanel(best) {
-    const w = 740;
-    const h = 420;
-    const x = (FIELD.width - w) / 2;
-    const y = (FIELD.height - h) / 2 - 10;
-    roundRect(x, y, w, h, 18, 'rgba(38,22,15,0.92)', PALETTE.panelEdge, 4);
-
-    text('🦃 TURKEY RUN', FIELD.width / 2, y + 72, 48, PALETTE.text, 'center', true, true);
-    text('Thanksgiving is coming — outrun the farmer and dodge the carving knives!', FIELD.width / 2, y + 114, 20, PALETTE.muted, 'center');
-
-    // Visual pickup legend cards using vector game sprites
-    const cards = [
-      { label: 'Corn +10', sub: 'Builds Combo', color: PALETTE.corn, kind: KIND_CORN },
-      { label: 'Gold +50', sub: 'Rare Bonus', color: PALETTE.goldCorn, kind: KIND_GOLD_CORN },
-      { label: 'Feather', sub: 'Blocks 1 Hit', color: PALETTE.feather, kind: KIND_SHIELD },
-      { label: 'Chrono', sub: 'Slows Knives', color: PALETTE.slowmo, kind: KIND_SLOWMO },
-    ];
-    const cw = 152;
-    const gap = 16;
-    const startX = FIELD.width / 2 - (cards.length * cw + (cards.length - 1) * gap) / 2;
-    for (let i = 0; i < cards.length; i += 1) {
-      const c = cards[i];
-      const cx = startX + i * (cw + gap);
-      roundRect(cx, y + 142, cw, 98, 10, 'rgba(255,248,231,0.06)', c.color, 2);
-      context.save();
-      context.translate(cx + cw / 2, y + 171);
-      context.scale(0.82, 0.82);
-      const dummy = { x: -16, y: -16, width: 32, height: 32, bobPhase: 0 };
-      if (c.kind === KIND_CORN) drawCorn(dummy, 0);
-      else if (c.kind === KIND_GOLD_CORN) {
-        circle(0, 0, 26, 'rgba(255,215,0,0.34)');
-        context.fillStyle = PALETTE.goldCorn;
-        context.beginPath();
-        context.ellipse(0, 0, 12, 18, 0, 0, Math.PI * 2);
-        context.fill();
-        context.fillStyle = '#fff5c8';
-        for (let r = -1; r <= 1; r += 1) {
-          context.beginPath();
-          context.ellipse(0, r * 8, 8, 2.2, 0, 0, Math.PI * 2);
-          context.fill();
-        }
-      } else if (c.kind === KIND_SHIELD) drawShield(dummy, 0);
-      else if (c.kind === KIND_SLOWMO) {
-        circle(0, 0, 23, 'rgba(99,226,255,0.28)');
-        context.strokeStyle = PALETTE.slowmo;
-        context.lineWidth = 3;
-        context.beginPath();
-        context.arc(0, 0, 20, 0, Math.PI * 2);
-        context.stroke();
-        context.fillStyle = PALETTE.slowmo;
-        context.beginPath();
-        context.ellipse(0, 0, 9, 13, 0, 0, Math.PI * 2);
-        context.fill();
-        context.strokeStyle = '#fff';
-        context.lineWidth = 2;
-        context.beginPath();
-        context.moveTo(0, 0);
-        context.lineTo(0, -7);
-        context.moveTo(0, 0);
-        context.lineTo(5, 3);
-        context.stroke();
-      }
-      context.restore();
-      text(c.label, cx + cw / 2, y + 211, 16, c.color, 'center', true);
-      text(c.sub, cx + cw / 2, y + 230, 13, PALETTE.muted, 'center');
-    }
-
-    text('Close-dodge knives for Near-Miss bonuses • Chain corn for x5 Combo!', FIELD.width / 2, y + 276, 18, PALETTE.text, 'center');
-    text('Move: Left/Right or A/D, Mouse, Touch  •  Pause: P  •  Mute: M', FIELD.width / 2, y + 308, 17, PALETTE.muted, 'center');
-    if (best > 0) {
-      text(`Best Score: ${best}`, FIELD.width / 2, y + 340, 20, PALETTE.goldCorn, 'center', true);
-    }
-
-    roundRect(FIELD.width / 2 - 190, y + 356, 380, 44, 10, 'rgba(242,201,76,0.18)', PALETTE.corn, 2);
-    text('Press Space or Click to Start', FIELD.width / 2, y + 385, 22, PALETTE.corn, 'center', true);
-  }
-
-  function drawPausePanel(muted) {
-    const w = 520;
-    const h = 230;
-    const x = (FIELD.width - w) / 2;
-    const y = (FIELD.height - h) / 2;
-    roundRect(x, y, w, h, 16, 'rgba(38,22,15,0.93)', PALETTE.panelEdge, 4);
-    text('PAUSED', FIELD.width / 2, y + 68, 42, PALETTE.text, 'center', true, true);
-    text('The carving knives are waiting in mid-air.', FIELD.width / 2, y + 112, 20, PALETTE.muted, 'center');
-    text(`Sound: ${muted ? 'Muted' : 'On'} (press M to toggle)`, FIELD.width / 2, y + 146, 17, PALETTE.text, 'center');
-    text('P / Space / Click to Resume   •   R to Restart', FIELD.width / 2, y + 194, 20, PALETTE.corn, 'center', true);
-  }
-
-  function drawOverPanel(state, best) {
-    const isNewBest = state.score > 0 && state.score >= best;
-    const w = 640;
-    const h = 360;
-    const x = (FIELD.width - w) / 2;
-    const y = (FIELD.height - h) / 2;
-    roundRect(x, y, w, h, 18, 'rgba(38,22,15,0.93)', PALETTE.panelEdge, 4);
-
-    text('CAUGHT FOR DINNER!', FIELD.width / 2, y + 66, 42, '#ff8e72', 'center', true, true);
-    text(`Score: ${state.score}`, FIELD.width / 2, y + 116, 34, PALETTE.text, 'center', true);
-    text(isNewBest ? `★ NEW BEST: ${best} ★` : `Best Score: ${best}`, FIELD.width / 2, y + 150, 20, PALETTE.goldCorn, 'center', true);
-
-    // 2x2 stats grid
-    const stats = [
-      ['Distance', `${state.distance} m`],
-      ['Level Reached', `${state.level}`],
-      ['Corn Caught', `${state.cornCount + state.goldCount} (${state.goldCount} gold)`],
-      ['Max Combo / Close', `x${comboMultiplier(state.maxCombo)} (${state.maxCombo}) • ${state.nearMisses} close`],
-    ];
-    const bw = 270;
-    const bh = 48;
-    const gx = FIELD.width / 2 - bw - 12;
-    for (let i = 0; i < stats.length; i += 1) {
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const bx = gx + col * (bw + 24);
-      const by = y + 172 + row * (bh + 12);
-      roundRect(bx, by, bw, bh, 8, 'rgba(255,248,231,0.06)', 'rgba(255,217,160,0.3)', 1.5);
-      text(stats[i][0], bx + bw / 2, by + 18, 13, PALETTE.muted, 'center');
-      text(stats[i][1], bx + bw / 2, by + 39, 17, PALETTE.text, 'center', true);
-    }
-
-    roundRect(FIELD.width / 2 - 195, y + 298, 390, 42, 10, 'rgba(242,201,76,0.18)', PALETTE.corn, 2);
-    text('Press Space or Click to Play Again', FIELD.width / 2, y + 326, 21, PALETTE.corn, 'center', true);
-  }
-
-  function hitTestHud(fieldX, fieldY) {
-    if (fieldX >= BTN_MUTE.x && fieldX <= BTN_MUTE.x + BTN_MUTE.w && fieldY >= BTN_MUTE.y && fieldY <= BTN_MUTE.y + BTN_MUTE.h) {
-      return 'mute';
-    }
-    if (fieldX >= BTN_PAUSE.x && fieldX <= BTN_PAUSE.x + BTN_PAUSE.w && fieldY >= BTN_PAUSE.y && fieldY <= BTN_PAUSE.y + BTN_PAUSE.h) {
-      return 'pause';
-    }
-    return null;
-  }
-
-  function draw(state, screen, best, muted = false) {
+  function draw(state, screen) {
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = PALETTE.backdrop;
     context.fillRect(0, 0, canvas.width, canvas.height);
 
-    // Apply subtle deterministic-friendly camera shake during play
     let sx = 0;
     let sy = 0;
     if (state.shake > 0.1 && screen === SCREEN_PLAY) {
@@ -1075,20 +1591,10 @@ export function createRenderer(canvas) {
       sy = Math.cos(state.elapsed * 91) * state.shake * 0.7;
     }
     context.setTransform(view.scale, 0, 0, view.scale, view.x + sx * view.scale, view.y + sy * view.scale);
-
     drawField(state);
-
-    if (screen === SCREEN_TITLE) {
-      drawTitlePanel(best);
-      return;
-    }
-
-    drawHud(state, muted);
-    if (screen === SCREEN_PAUSED) drawPausePanel(muted);
-    else if (screen === SCREEN_OVER) drawOverPanel(state, best);
   }
 
   resize();
   window.addEventListener('resize', resize);
-  return { draw, hitTestHud };
+  return { draw, hitTestHud: () => null };
 }
