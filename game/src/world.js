@@ -5,11 +5,15 @@ import {
   CLEAVER,
   COMBO,
   CORN,
+  DART,
   DISTANCE_PER_SECOND,
+  FARMER,
   FIELD,
   FORK,
   GOLD_CORN,
   HEART,
+  HIDE,
+  JUMP,
   KNIFE,
   LEVEL,
   LIVES,
@@ -18,10 +22,12 @@ import {
   PARTICLE_POOL_SIZE,
   PLAYER,
   POOL_SIZE,
+  PUMPKIN,
   SHIELD,
   SLOWMO,
   STEAK_KNIFE,
   TEXT_POOL_SIZE,
+  zoneForLevel,
 } from './config.js';
 
 export const KIND_KNIFE = 0;
@@ -33,11 +39,14 @@ export const KIND_STEAK = 5;
 export const KIND_FORK = 6;
 export const KIND_SLOWMO = 7;
 export const KIND_HEART = 8;
+export const KIND_PUMPKIN = 9;
+export const KIND_DART = 10;
 
 export const PARTICLE_FEATHER = 0;
 export const PARTICLE_SPARK = 1;
 export const PARTICLE_DUST = 2;
 export const PARTICLE_RING = 3;
+export const PARTICLE_CONFETTI = 4;
 
 export const EVENT_HIT = 1;
 export const EVENT_CORN = 2;
@@ -51,9 +60,19 @@ export const EVENT_NEARMISS = 256;
 export const EVENT_LEVEL = 512;
 export const EVENT_MILESTONE = 1024;
 export const EVENT_FLAP = 2048;
+export const EVENT_HIDE = 4096;
+export const EVENT_FEINT = 8192;
+export const EVENT_JUMP = 16384;
 
 export function isHazard(kind) {
-  return kind === KIND_KNIFE || kind === KIND_CLEAVER || kind === KIND_STEAK || kind === KIND_FORK;
+  return (
+    kind === KIND_KNIFE ||
+    kind === KIND_CLEAVER ||
+    kind === KIND_STEAK ||
+    kind === KIND_FORK ||
+    kind === KIND_PUMPKIN ||
+    kind === KIND_DART
+  );
 }
 
 function overlaps(a, b) {
@@ -172,7 +191,37 @@ export function createWorld(random) {
     bannerSub: '',
     bannerTimer: 0,
     dustTimer: 0,
+    hitstop: 0,
+    zone: zoneForLevel(1),
+    // Haystacks to hide in: a couple of uses each, refreshed when the level rises.
+    haystacks: [
+      { x: 280, uses: 1 },
+      { x: 980, uses: 1 },
+    ],
+    hidden: false,
+    hideTimer: 0,
+    hideCooldown: 0,
+    hidingStack: -1,
+    // The farmer: he stalks the turkey, and sometimes cuts it off.
+    farmer: {
+      x: FARMER.startX,
+      mode: 'stalk',
+      timer: 0,
+      targetX: 0,
+      throwT: 0,
+      feintShown: false,
+      ambushTimer: FARMER.ambushBase,
+    },
   };
+
+  function resetHaystacks() {
+    const stacks = [
+      { x: 280, uses: 1 },
+      { x: 980, uses: 1 },
+    ];
+    if (state.level >= 5) stacks.push({ x: 640, uses: 1 });
+    state.haystacks = stacks;
+  }
 
   function reset() {
     player.x = (FIELD.width - player.width) / 2;
@@ -218,6 +267,20 @@ export function createWorld(random) {
     state.bannerSub = '';
     state.bannerTimer = 0;
     state.dustTimer = 0;
+    state.hitstop = 0;
+    state.zone = zoneForLevel(1);
+    state.hidden = false;
+    state.hideTimer = 0;
+    state.hideCooldown = 0;
+    state.hidingStack = -1;
+    state.farmer.x = FARMER.startX;
+    state.farmer.mode = 'stalk';
+    state.farmer.timer = 0;
+    state.farmer.targetX = 0;
+    state.farmer.throwT = 0;
+    state.farmer.feintShown = false;
+    state.farmer.ambushTimer = FARMER.ambushBase;
+    resetHaystacks();
   }
 
   function freeItem() {
@@ -301,6 +364,25 @@ export function createWorld(random) {
     }
   }
 
+  /** Milestone confetti: coloured paper raining down across the whole field. */
+  function burstConfetti() {
+    const colors = ['#ffd447', '#ff5d6c', '#63e2ff', '#7ddc7d', '#ff9f43', '#c084fc'];
+    for (let i = 0; i < 42; i += 1) {
+      spawnParticle(
+        PARTICLE_CONFETTI,
+        random() * FIELD.width,
+        -12 - random() * 60,
+        (random() - 0.5) * 70,
+        90 + random() * 130,
+        5 + random() * 5,
+        1.6 + random() * 0.9,
+        colors[Math.floor(random() * colors.length)],
+        random() * Math.PI * 2,
+        (random() - 0.5) * 12,
+      );
+    }
+  }
+
   function pickSafeHazardX(width) {
     const minX = 48;
     const maxX = FIELD.width - 48 - width;
@@ -358,6 +440,26 @@ export function createWorld(random) {
       item.x = pickSafeHazardX(item.width);
       item.y = -item.height;
       item.speed = CLEAVER.speed + CLEAVER.speedPerLevel * (lvl - CLEAVER.minLevel);
+    } else if (lvl >= DART.minLevel && roll < FORK.chance + STEAK_KNIFE.chance + CLEAVER.chance + DART.chance) {
+      // A dart the farmer hurls across the yard at chest height: jump it or sidestep the line.
+      item.kind = KIND_DART;
+      item.width = DART.width;
+      item.height = DART.height;
+      item.x = -item.width - 8;
+      item.y = player.y + 8;
+      item.speed = 0;
+      item.vx = DART.speed + DART.speedPerLevel * (lvl - DART.minLevel);
+    } else if (lvl >= PUMPKIN.minLevel && roll < FORK.chance + STEAK_KNIFE.chance + CLEAVER.chance + DART.chance + PUMPKIN.chance) {
+      // A jack-o'-lantern rolls in from the right along the ground: jump clean over it.
+      item.kind = KIND_PUMPKIN;
+      item.width = PUMPKIN.radius * 2;
+      item.height = PUMPKIN.radius * 2;
+      item.x = FIELD.width + 20;
+      item.y = FIELD.groundY - item.height;
+      item.speed = 0;
+      item.vx = -(PUMPKIN.speed + PUMPKIN.speedPerLevel * (lvl - PUMPKIN.minLevel));
+      item.spin = item.vx / PUMPKIN.radius;
+      item.angle = random() * Math.PI * 2;
     } else {
       item.kind = KIND_KNIFE;
       item.width = KNIFE.minWidth + random() * (KNIFE.maxWidth - KNIFE.minWidth);
@@ -366,6 +468,26 @@ export function createWorld(random) {
       item.y = -item.height;
       item.speed = KNIFE.speed + KNIFE.speedPerLevel * (lvl - 1) + random() * KNIFE.speedJitter;
     }
+  }
+
+  /** One knife dropped at a fixed x, for the farmer's cut-off volley. */
+  function spawnHazardAt(x) {
+    const item = freeItem();
+    if (item === null) return;
+    const lvl = state.level;
+    item.active = true;
+    item.kind = KIND_KNIFE;
+    item.width = KNIFE.minWidth + random() * (KNIFE.maxWidth - KNIFE.minWidth);
+    item.height = KNIFE.height;
+    item.x = Math.min(FIELD.width - 48 - item.width, Math.max(48, x - item.width / 2));
+    item.y = -item.height;
+    item.speed = KNIFE.speed + KNIFE.speedPerLevel * (lvl - 1) + random() * KNIFE.speedJitter;
+    item.vx = 0;
+    item.angle = 0;
+    item.spin = 0;
+    item.warnTimer = 0;
+    item.nearMissed = false;
+    item.bobPhase = random() * Math.PI * 2;
   }
 
   function spawnPickup(kind, size, speed) {
@@ -415,6 +537,9 @@ export function createWorld(random) {
       } else if (p.kind === PARTICLE_DUST) {
         p.vx *= 0.94;
         p.size += 8 * dt;
+      } else if (p.kind === PARTICLE_CONFETTI) {
+        p.vx += Math.sin(p.life * 9 + p.rot) * 26 * dt;
+        p.vx *= 0.985;
       }
     }
     for (let i = 0; i < texts.length; i += 1) {
@@ -432,19 +557,29 @@ export function createWorld(random) {
 
   /**
    * One fixed step. `direction` is -1, 0 or 1 (left, still, right). With `harmless` set (the title
-   * screen's backdrop) things fall but nothing touches the player and nothing scores.
+   * screen's backdrop) things fall but nothing touches the player and nothing scores. `jump` is a
+   * one-shot hop; `hideHeld` is true while the player holds the hide key (S / Down).
    */
-  function step(dt, direction, harmless) {
+  function step(dt, direction, harmless, jump, hideHeld) {
     let events = 0;
     const prevLevel = state.level;
+    const prevZone = state.zone;
     state.elapsed += dt;
     state.distance = Math.floor(state.elapsed * DISTANCE_PER_SECOND);
     state.level = Math.min(LEVEL.max, 1 + Math.floor(state.elapsed / LEVEL.seconds));
+    state.zone = zoneForLevel(state.level);
 
     if (!harmless && state.level > prevLevel) {
       events |= EVENT_LEVEL;
-      state.bannerText = `LEVEL ${state.level}!`;
-      state.bannerSub = state.level === LEVEL.max ? 'MAX SPEED — SURVIVE!' : 'Knives are falling faster!';
+      const zoneChanged = state.zone !== prevZone;
+      if (zoneChanged) {
+        resetHaystacks();
+        state.bannerText = `LEVEL ${state.level} — ${state.zone.name.toUpperCase()}!`;
+        state.bannerSub = state.zone.sub;
+      } else {
+        state.bannerText = `LEVEL ${state.level}!`;
+        state.bannerSub = state.level === LEVEL.max ? 'MAX SPEED — SURVIVE!' : 'Knives are falling faster!';
+      }
       state.bannerTimer = 2.0;
       state.shake = Math.max(state.shake, 3);
       spawnParticle(PARTICLE_RING, player.x + player.width / 2, player.y, 380, 0, 12, 0.45, PALETTE.goldCorn);
@@ -464,6 +599,102 @@ export function createWorld(random) {
       }
       spawnText(player.x + player.width / 2, player.y - 54, `${idx * MILESTONE_METRES}m +${bonus}!`, PALETTE.goldCorn, 1.2, 1.15);
       burstSparks(player.x + player.width / 2, player.y - 20, 12, PALETTE.corn);
+      burstConfetti();
+    }
+
+    // Jump: a one-shot hop that clears rolling pumpkins, darts, and low knives.
+    if (jump && !state.hidden && player.hopY === 0 && player.hopVy === 0 && !harmless) {
+      player.hopVy = -JUMP.velocity;
+      player.squashX = 0.86;
+      player.squashY = 1.16;
+      events |= EVENT_JUMP;
+    }
+
+    // Haystack hide: hold S / Down beside a haystack to duck inside it for 2 seconds.
+    // Hidden, the farmer cannot see the turkey and hazards pass through — but it cannot move.
+    if (state.hideCooldown > 0) state.hideCooldown = Math.max(0, state.hideCooldown - dt);
+    if (!state.hidden && hideHeld && !harmless && state.hideCooldown <= 0) {
+      const pCx = player.x + player.width / 2;
+      for (let i = 0; i < state.haystacks.length; i += 1) {
+        const stack = state.haystacks[i];
+        if (stack.uses > 0 && Math.abs(pCx - stack.x) <= HIDE.reach) {
+          stack.uses -= 1;
+          state.hidden = true;
+          state.hideTimer = HIDE.duration;
+          state.hidingStack = i;
+          state.combo = 0;
+          state.comboTimer = 0;
+          spawnText(stack.x, FIELD.groundY - 130, 'HIDDEN!', PALETTE.hay, 1.1, 1.0);
+          burstSparks(pCx, player.y + 10, 6, PALETTE.hay);
+          events |= EVENT_HIDE;
+          break;
+        }
+      }
+    }
+    if (state.hidden) {
+      state.hideTimer -= dt;
+      direction = 0;
+      if (state.hideTimer <= 0) {
+        state.hidden = false;
+        state.hidingStack = -1;
+        state.hideCooldown = HIDE.cooldown;
+        player.invulnerable = Math.max(player.invulnerable, 0.6);
+      }
+    }
+
+    // The farmer: stalks toward the turkey, and now and then cuts it off.
+    const farmer = state.farmer;
+    if (farmer.throwT > 0) farmer.throwT = Math.max(0, farmer.throwT - dt);
+    if (!harmless && state.lives > 0) {
+      const fCx = farmer.x + 32;
+      const pCx = player.x + player.width / 2;
+      const gap = pCx - fCx;
+      if (farmer.mode === 'telegraph') {
+        farmer.timer -= dt;
+        if (farmer.timer <= 0) {
+          farmer.mode = 'dash';
+          farmer.timer = Math.abs(farmer.targetX - farmer.x) / FARMER.dashSpeed + 0.05;
+        }
+      } else if (farmer.mode === 'dash') {
+        farmer.timer -= dt;
+        const dirTo = farmer.targetX > farmer.x ? 1 : -1;
+        farmer.x += dirTo * FARMER.dashSpeed * dt;
+        if ((dirTo > 0 && farmer.x >= farmer.targetX) || (dirTo < 0 && farmer.x <= farmer.targetX) || farmer.timer <= 0) {
+          farmer.x = farmer.targetX;
+          farmer.mode = 'volley';
+          farmer.throwT = 0.4;
+          spawnHazardAt(farmer.targetX - 80);
+          spawnHazardAt(farmer.targetX);
+          spawnHazardAt(farmer.targetX + 80);
+          farmer.mode = 'stalk';
+          farmer.ambushTimer = Math.max(FARMER.ambushMin, FARMER.ambushBase - FARMER.ambushPerLevel * (state.level - 1)) + random() * FARMER.ambushJitter;
+        }
+      } else if (farmer.mode === 'feint') {
+        farmer.timer -= dt;
+        farmer.x -= player.facing * 420 * dt;
+        if (farmer.timer <= 0) farmer.mode = 'stalk';
+      } else {
+        // Stalk: creep toward the turkey, never past the middle of the yard.
+        const stalk = FARMER.stalkSpeed + FARMER.stalkPerLevel * (state.level - 1);
+        if (Math.abs(gap) > 70) farmer.x += Math.sign(gap) * stalk * dt;
+        farmer.x = Math.min(FARMER.maxX, Math.max(8, farmer.x));
+        // Feint: once per life, when he closes in, he fakes the other way — the warning.
+        if (!farmer.feintShown && state.level >= FARMER.ambushMinLevel && Math.abs(gap) < FARMER.feintRange && !state.hidden) {
+          farmer.feintShown = true;
+          farmer.mode = 'feint';
+          farmer.timer = 0.55;
+          spawnText(fCx, FIELD.groundY - 150, 'FEINT!', '#ff9f43', 1.2, 1.1);
+          events |= EVENT_FEINT;
+        }
+        // Cut-off: dash ahead of the turkey's run and hurl a spread of knives.
+        farmer.ambushTimer -= dt;
+        if (farmer.ambushTimer <= 0 && state.level >= FARMER.ambushMinLevel && Math.abs(gap) < FARMER.cutOffRange && !state.hidden) {
+          farmer.mode = 'telegraph';
+          farmer.timer = FARMER.telegraph;
+          farmer.targetX = Math.min(1120, Math.max(60, pCx + player.facing * 150));
+          spawnText(fCx, FIELD.groundY - 150, '!', '#ff5d6c', 1.4, 0.7);
+        }
+      }
     }
 
     // Player movement, squash-and-stretch, hop, and dust puffs
@@ -562,6 +793,8 @@ export function createWorld(random) {
     let danger = false;
     const pCx = player.x + player.width / 2;
     const hazardTimeScale = state.slowmoLeft > 0 ? SLOWMO.knifeScale : 1;
+    // The turkey's real body box: it rises with a jump, so a hop clears low hazards.
+    const pRect = { x: player.x, y: player.y + player.hopY, width: player.width, height: player.height };
 
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
@@ -576,7 +809,7 @@ export function createWorld(random) {
       }
 
       item.y += item.speed * stepDt;
-      if (item.vx !== 0) {
+      if (item.vx !== 0 && item.kind !== KIND_PUMPKIN && item.kind !== KIND_DART) {
         item.x += item.vx * stepDt;
         if (item.x < 18) {
           item.x = 18;
@@ -585,8 +818,25 @@ export function createWorld(random) {
           item.x = FIELD.width - 18 - item.width;
           item.vx = -Math.abs(item.vx);
         }
+      } else if (item.kind === KIND_PUMPKIN || item.kind === KIND_DART) {
+        item.x += item.vx * stepDt;
       }
       if (item.spin !== 0) item.angle += item.spin * stepDt;
+
+      // Rolling pumpkins and darts cross the field sideways, not down.
+      if (item.kind === KIND_PUMPKIN && item.x + item.width < -40) {
+        item.active = false;
+        if (!harmless) {
+          state.score += KNIFE.dodgePoints;
+          burstSparks(24, FIELD.groundY - 2, 3, PALETTE.knifeEdge);
+        }
+        continue;
+      }
+      if (item.kind === KIND_DART && item.x > FIELD.width + 60) {
+        item.active = false;
+        if (!harmless) state.score += KNIFE.dodgePoints;
+        continue;
+      }
 
       if (hazard && item.y + item.height > player.y - 120) {
         const dx = Math.abs(item.x + item.width / 2 - pCx);
@@ -602,9 +852,13 @@ export function createWorld(random) {
         continue;
       }
 
-      if (harmless) continue;
+      if (harmless || state.hidden) continue;
 
-      if (overlaps(item, player)) {
+      // Only ground hazards (pumpkins, darts) meet the jumping turkey: a hop lifts the
+      // turkey over them, while falling knives still threaten the ground plane — jumping
+      // into a falling knife's path would be a cheap way to die.
+      const hitRect = item.kind === KIND_PUMPKIN || item.kind === KIND_DART ? pRect : player;
+      if (overlaps(item, hitRect)) {
         if (item.kind === KIND_CORN || item.kind === KIND_GOLD_CORN) {
           item.active = false;
           state.combo += 1;
@@ -626,6 +880,10 @@ export function createWorld(random) {
           burstSparks(cx, cy, isGold ? 16 : 8, isGold ? PALETTE.goldCorn : PALETTE.corn);
           const label = mult > 1 ? `+${pts} (x${mult})` : `+${pts}`;
           spawnText(cx, cy - 12, label, isGold ? PALETTE.goldCorn : PALETTE.corn, isGold ? 1.25 : 1);
+          if (isGold && mult > 1) {
+            spawnText(cx, cy - 44, `GOLD COMBO x${mult}!`, PALETTE.goldCorn, 1.35, 1.1);
+            burstSparks(cx, cy, 8, PALETTE.goldCorn);
+          }
           if (isGold) {
             state.flash = 0.25;
             state.flashColor = PALETTE.goldCorn;
@@ -697,6 +955,7 @@ export function createWorld(random) {
             state.lives -= 1;
             state.combo = 0;
             state.comboTimer = 0;
+            state.farmer.feintShown = false;
             player.invulnerable = PLAYER.invulnerable;
             player.squashX = 1.38;
             player.squashY = 0.65;
@@ -729,7 +988,9 @@ export function createWorld(random) {
           state.nearMisses += 1;
           const bonus = KNIFE.nearMissPoints * comboMultiplier(state.combo);
           state.score += bonus;
-          state.shake = Math.max(state.shake, 2.2);
+          // Near-miss feel: a hard little shake and 0.3s of slow motion.
+          state.shake = Math.max(state.shake, 4);
+          state.hitstop = 0.3;
           const nx = item.x + item.width / 2;
           const ny = player.y - 48;
           burstSparks(nx, ny + 26, 6, '#fff3c4');

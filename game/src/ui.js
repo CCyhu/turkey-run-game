@@ -1,6 +1,6 @@
 // HTML/CSS overlay controller: keeps the HUD, Title, Pause, and Game Over screens synced
 // with the simulation state without touching DOM nodes unless a displayed value changed.
-import { COMBO, LIVES, SLOWMO } from './config.js';
+import { COMBO, LIVES, SLOWMO, zoneForLevel } from './config.js';
 import { comboMultiplier } from './world.js';
 import { SCREEN_OVER, SCREEN_PAUSED, SCREEN_TITLE } from './render.js';
 
@@ -13,6 +13,8 @@ export function createUi({ onStart, onPauseToggle, onMuteToggle, onRestart }) {
   const hudDistance = document.getElementById('hud-distance');
   const hudLevel = document.getElementById('hud-level');
   const hudShield = document.getElementById('hud-shield');
+  const hudHide = document.getElementById('hud-hide');
+  const hudHideText = document.getElementById('hud-hide-text');
   const hudSlowmo = document.getElementById('hud-slowmo');
   const hudSlowmoBar = document.getElementById('hud-slowmo-bar');
   const hudLives = Array.from(document.querySelectorAll('#hud-lives .heart'));
@@ -80,6 +82,7 @@ export function createUi({ onStart, onPauseToggle, onMuteToggle, onRestart }) {
     level: null,
     lives: null,
     shield: null,
+    hideKey: null,
     comboKey: null,
     comboPct: null,
     slowmoActive: null,
@@ -132,7 +135,18 @@ export function createUi({ onStart, onPauseToggle, onMuteToggle, onRestart }) {
 
     if (state.level !== last.level) {
       last.level = state.level;
-      hudLevel.textContent = `Level ${state.level}`;
+      hudLevel.textContent = `Level ${state.level} · ${zoneForLevel(state.level).name}`;
+    }
+
+    // Haystack hides left: one pill, live count, and a lit state while hidden.
+    const hideUses = state.haystacks.reduce((sum, stack) => sum + stack.uses, 0);
+    const hideKey = `${state.hidden ? 'hidden' : hideUses}`;
+    if (hideKey !== last.hideKey) {
+      last.hideKey = hideKey;
+      const show = state.hidden || hideUses > 0;
+      hudHide.classList.toggle('hidden', !show);
+      hudHide.classList.toggle('hide-active', state.hidden);
+      hudHideText.textContent = state.hidden ? 'HIDDEN!' : `HAYSTACK x${hideUses}`;
     }
 
     if (state.lives !== last.lives) {

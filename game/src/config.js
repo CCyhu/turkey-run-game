@@ -110,6 +110,101 @@ export const HEART = {
   bonusPoints: 30,
 };
 
+export const JUMP = {
+  /** Upward speed when the turkey jumps (W / Up / Space): clears a rolling pumpkin or a dart. */
+  velocity: 400,
+};
+
+export const PUMPKIN = {
+  radius: 30,
+  speed: 285,
+  speedPerLevel: 22,
+  minLevel: 2,
+  chance: 0.13,
+};
+
+export const DART = {
+  width: 46,
+  height: 12,
+  speed: 430,
+  speedPerLevel: 22,
+  minLevel: 3,
+  chance: 0.1,
+};
+
+/** Haystack hide: press S / Down while standing by a haystack to duck inside it. */
+export const HIDE = {
+  duration: 2,
+  cooldown: 1,
+  stackWidth: 130,
+  /** How close the turkey's centre must be to a haystack's centre to duck in. */
+  reach: 95,
+};
+
+/** The farmer's stalking AI: he creeps closer, and sometimes cuts the turkey off. */
+export const FARMER = {
+  startX: 34,
+  stalkSpeed: 14,
+  stalkPerLevel: 3,
+  maxX: 430,
+  ambushMinLevel: 2,
+  ambushBase: 7,
+  ambushPerLevel: 0.4,
+  ambushMin: 3.5,
+  ambushJitter: 2,
+  telegraph: 0.45,
+  dashSpeed: 950,
+  feintRange: 240,
+  cutOffRange: 460,
+};
+
+/** The three places the escape runs through: the yard, the barn, then the kitchen. */
+export const ZONES = [
+  {
+    key: 'farm',
+    name: 'Farmyard',
+    sub: 'The open yard — dodge the knives!',
+    minLevel: 1,
+    ground: '#79ab62',
+    groundDark: '#558237',
+    dirt: '#a8723e',
+  },
+  {
+    key: 'barn',
+    name: 'The Barn',
+    sub: 'Inside the barn — tighter, faster!',
+    minLevel: 5,
+    ground: '#a9805a',
+    groundDark: '#7d5a38',
+    dirt: '#6e4a2c',
+    wallTop: '#7a4a28',
+    wallLow: '#54341a',
+    beam: '#3e2410',
+    door: '#a8341f',
+  },
+  {
+    key: 'kitchen',
+    name: 'The Kitchen',
+    sub: 'The kitchen — the oven is right there!',
+    minLevel: 9,
+    ground: '#d8c9a3',
+    groundDark: '#b39b6d',
+    dirt: '#8a6f4d',
+    wallTop: '#efe3c2',
+    wallLow: '#d9c69a',
+    tile: '#9db98a',
+    tileAlt: '#efe3c2',
+  },
+];
+
+export function zoneForLevel(level) {
+  let zone = ZONES[0];
+  for (let i = 0; i < ZONES.length; i += 1) {
+    if (level >= ZONES[i].minLevel) zone = ZONES[i];
+  }
+  return zone;
+}
+
 export const COMBO = {
   window: 3.4,
   maxMultiplier: 5,

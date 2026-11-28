@@ -9,10 +9,13 @@ import {
   createWorld,
   EVENT_BLOCKED,
   EVENT_CORN,
+  EVENT_FEINT,
   EVENT_FLAP,
   EVENT_GOLD,
   EVENT_HEART,
+  EVENT_HIDE,
   EVENT_HIT,
+  EVENT_JUMP,
   EVENT_LEVEL,
   EVENT_MILESTONE,
   EVENT_NEARMISS,
@@ -87,6 +90,7 @@ function runGame() {
 
   function startGame() {
     audio.unlock();
+    input.takeJump();
     world.reset();
     accumulator = 0;
     screen = SCREEN_PLAY;
@@ -168,6 +172,8 @@ function runGame() {
       STEP,
       input.direction(world.state.player.x + world.state.player.width / 2),
       false,
+      input.takeJump(),
+      input.hideHeld(),
     );
     if (events & EVENT_OVER) {
       audio.over();
@@ -208,6 +214,17 @@ function runGame() {
     } else if (events & EVENT_MILESTONE) {
       audio.milestone();
     }
+    if (events & EVENT_JUMP) {
+      audio.flap(1.25);
+    }
+    if (events & EVENT_HIDE) {
+      audio.hide();
+      announce('Hidden in the haystack!');
+    }
+    if (events & EVENT_FEINT) {
+      audio.feint();
+      announce('Feint! He fakes one way — go the other!');
+    }
     if (events & EVENT_FLAP) {
       audio.flap(0.9 + comboMultiplier(world.state.combo) * 0.05);
     }
@@ -215,9 +232,12 @@ function runGame() {
 
   function frame(now) {
     requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+    const realDt = Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
     handleActions();
+    // Near-miss slow motion: while hitstop lasts, the world runs at 0.3x speed.
+    if (world.state.hitstop > 0) world.state.hitstop = Math.max(0, world.state.hitstop - realDt);
+    accumulator += realDt * (world.state.hitstop > 0 ? 0.3 : 1);
     if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
       while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
         step();
