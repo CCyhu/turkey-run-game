@@ -1,21 +1,38 @@
-// Keyboard and pointer input. Held keys give a steering direction; one-shot presses (start or
-// restart, pause) are queued as bit flags and taken once by the loop, so a press between two
-// frames is never lost and never counted twice.
+// Keyboard, mouse, and touch input. Held keys give a steering direction; one-shot presses
+// (start, pause, mute, restart) are queued as bit flags and consumed once per step.
+import { FIELD } from './config.js';
 
 export const ACTION_CONFIRM = 1;
 export const ACTION_PAUSE = 2;
+export const ACTION_MUTE = 4;
+export const ACTION_RESTART = 8;
 
 const LEFT = new Set(['ArrowLeft', 'KeyA']);
 const RIGHT = new Set(['ArrowRight', 'KeyD']);
 const CONFIRM = new Set(['Space', 'Enter']);
 const PAUSE = new Set(['KeyP', 'Escape']);
+const MUTE = new Set(['KeyM']);
+const RESTART = new Set(['KeyR']);
 
-export function createInput(target) {
+export function createInput(target, onHudClick) {
   let left = false;
   let right = false;
   let actions = 0;
-  let mouseX = null;
-  let mouseAt = 0;
+  let pointerX = null;
+  let pointerAt = 0;
+  let touchActive = false;
+
+  function toFieldCoords(clientX, clientY) {
+    const w = window.innerWidth || FIELD.width;
+    const h = window.innerHeight || FIELD.height;
+    const scale = Math.min(w / FIELD.width, h / FIELD.height);
+    const ox = (w - FIELD.width * scale) / 2;
+    const oy = (h - FIELD.height * scale) / 2;
+    return {
+      x: (clientX - ox) / scale,
+      y: (clientY - oy) / scale,
+    };
+  }
 
   window.addEventListener('keydown', (event) => {
     if (LEFT.has(event.code)) left = true;
@@ -24,35 +41,58 @@ export function createInput(target) {
       if (!event.repeat) actions |= ACTION_CONFIRM;
     } else if (PAUSE.has(event.code)) {
       if (!event.repeat) actions |= ACTION_PAUSE;
+    } else if (MUTE.has(event.code)) {
+      if (!event.repeat) actions |= ACTION_MUTE;
+    } else if (RESTART.has(event.code)) {
+      if (!event.repeat) actions |= ACTION_RESTART;
     } else return;
     event.preventDefault();
   });
+
   window.addEventListener('keyup', (event) => {
     if (LEFT.has(event.code)) left = false;
     else if (RIGHT.has(event.code)) right = false;
   });
-  // A key released while the tab is hidden never sends keyup: let go of everything on blur.
+
   window.addEventListener('blur', () => {
     left = false;
     right = false;
+    touchActive = false;
   });
-  target.addEventListener('pointerdown', () => {
+
+  target.addEventListener('pointerdown', (event) => {
+    const pt = toFieldCoords(event.clientX, event.clientY);
+    if (onHudClick && onHudClick(pt.x, pt.y)) return;
+    pointerX = pt.x;
+    pointerAt = performance.now();
+    if (event.pointerType === 'touch') touchActive = true;
     actions |= ACTION_CONFIRM;
   });
-  // Mouse steering: moving the mouse steers the turkey toward it (keyboard wins when held).
+
   target.addEventListener('pointermove', (event) => {
-    mouseX = event.clientX;
-    mouseAt = performance.now();
+    if (event.pointerType === 'touch' && !touchActive) return;
+    const pt = toFieldCoords(event.clientX, event.clientY);
+    pointerX = pt.x;
+    pointerAt = performance.now();
+  });
+
+  window.addEventListener('pointerup', (event) => {
+    if (event.pointerType === 'touch') touchActive = false;
+  });
+
+  window.addEventListener('pointercancel', () => {
+    touchActive = false;
   });
 
   return {
     /** -1 for left, 1 for right, 0 for neither or both. `centreX` is the turkey centre in field units. */
     direction(centreX) {
       const keys = (right ? 1 : 0) - (left ? 1 : 0);
-      if (keys !== 0 || mouseX === null || performance.now() - mouseAt > 1500) return keys;
-      const fieldX = (mouseX / window.innerWidth) * 1280;
-      if (fieldX > centreX + 14) return 1;
-      if (fieldX < centreX - 14) return -1;
+      if (keys !== 0) return keys;
+      if (pointerX === null) return 0;
+      if (!touchActive && performance.now() - pointerAt > 1800) return 0;
+      if (pointerX > centreX + 12) return 1;
+      if (pointerX < centreX - 12) return -1;
       return 0;
     },
     /** The one-shot presses since the last call, as ACTION_* flags. */

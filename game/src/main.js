@@ -1,17 +1,35 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
+// Boot and fixed-timestep loop: reads input, advances the world in 1/60s steps, triggers
+// procedural WebAudio feedback, persists best score, and paints via the Canvas 2D renderer.
+// ?seed=N fixes the random seed; ?shot=start|play|end|powerups stages deterministic screenshots.
 import { BEST_KEY, LIVES, STEP } from './config.js';
 import { createRandom } from './random.js';
-import { createWorld, EVENT_BLOCKED, EVENT_CORN, EVENT_GOLD, EVENT_HIT, EVENT_OVER, EVENT_SHIELD } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+import { createAudio } from './audio.js';
+import {
+  comboMultiplier,
+  createWorld,
+  EVENT_BLOCKED,
+  EVENT_CORN,
+  EVENT_FLAP,
+  EVENT_GOLD,
+  EVENT_HEART,
+  EVENT_HIT,
+  EVENT_LEVEL,
+  EVENT_MILESTONE,
+  EVENT_NEARMISS,
+  EVENT_OVER,
+  EVENT_SHIELD,
+  EVENT_SLOWMO,
+} from './world.js';
+import {
+  ACTION_CONFIRM,
+  ACTION_MUTE,
+  ACTION_PAUSE,
+  ACTION_RESTART,
+  createInput,
+} from './input.js';
 import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 import { stageShot } from './shots.js';
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
 
 const params = new URLSearchParams(window.location.search);
@@ -36,7 +54,7 @@ function saveBest(value) {
   try {
     window.localStorage.setItem(BEST_KEY, String(value));
   } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+    // Storage unavailable in private windows; keep best score for this visit only.
   }
 }
 
@@ -44,7 +62,7 @@ function runShot(name) {
   const scene = stageShot(name, world);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
+    renderer.draw(world.state, scene.screen, scene.best, false);
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -53,37 +71,18 @@ function runShot(name) {
 }
 
 function runGame() {
-  const input = createInput(canvas);
+  const audio = createAudio();
   let screen = SCREEN_TITLE;
   let best = readBest();
   let accumulator = 0;
   let last = performance.now();
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
   function announce(message) {
     status.textContent = message;
   }
 
-  // Tiny WebAudio bleeps, no files: corn = happy chirp, hit = low thud. Silent until first click/key.
-  let audio = null;
-  function beep(freq, dur, type, vol) {
-    try {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator();
-      const g = audio.createGain();
-      o.type = type;
-      o.frequency.value = freq;
-      g.gain.value = vol;
-      o.connect(g);
-      g.connect(audio.destination);
-      o.start();
-      o.stop(audio.currentTime + dur);
-    } catch {
-      // No audio: the game plays on silently.
-    }
-  }
-
   function startGame() {
+    audio.unlock();
     world.reset();
     accumulator = 0;
     screen = SCREEN_PLAY;
@@ -99,15 +98,50 @@ function runGame() {
     announce(`Game over. Score ${world.state.score}. Best ${best}.`);
   }
 
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
+  function togglePause() {
+    if (screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;
       announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
+    } else if (screen === SCREEN_PAUSED) {
       screen = SCREEN_PLAY;
       announce('Playing.');
+    }
+  }
+
+  const input = createInput(canvas, (fx, fy) => {
+    audio.unlock();
+    if (screen === SCREEN_PLAY || screen === SCREEN_PAUSED) {
+      const btn = renderer.hitTestHud(fx, fy);
+      if (btn === 'mute') {
+        const muted = audio.toggleMute();
+        announce(muted ? 'Sound muted.' : 'Sound enabled.');
+        return true;
+      }
+      if (btn === 'pause') {
+        togglePause();
+        return true;
+      }
+    }
+    return false;
+  });
+
+  function handleActions() {
+    const actions = input.takeActions();
+    if (actions & ACTION_MUTE) {
+      audio.unlock();
+      const muted = audio.toggleMute();
+      announce(muted ? 'Sound muted.' : 'Sound enabled.');
+    }
+    if (actions & ACTION_RESTART && (screen === SCREEN_PAUSED || screen === SCREEN_OVER)) {
+      startGame();
+      return;
+    }
+    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) {
+      startGame();
+    } else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
+      togglePause();
+    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
+      togglePause();
     }
   }
 
@@ -116,13 +150,53 @@ function runGame() {
       world.step(STEP, 0, true);
       return;
     }
-    const events = world.step(STEP, input.direction(world.state.player.x + world.state.player.width / 2), false);
-    if (events & EVENT_OVER) { beep(110, 0.35, 'sawtooth', 0.08); endGame(); }
-    else if (events & EVENT_BLOCKED) { beep(520, 0.2, 'triangle', 0.07); announce('Feather shield blocked the knife!'); }
-    else if (events & EVENT_HIT) { beep(140, 0.2, 'square', 0.06); announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`); }
-    if (events & EVENT_GOLD) { beep(1320, 0.12, 'sine', 0.06); announce('Golden corn! +50.'); }
-    else if (events & EVENT_SHIELD) { beep(1040, 0.12, 'triangle', 0.06); announce('Feather shield! It blocks the next knife.'); }
-    else if (events & EVENT_CORN) beep(880, 0.09, 'sine', 0.05);
+    const events = world.step(
+      STEP,
+      input.direction(world.state.player.x + world.state.player.width / 2),
+      false,
+    );
+    if (events & EVENT_OVER) {
+      audio.over();
+      endGame();
+      return;
+    }
+    if (events & EVENT_BLOCKED) {
+      audio.blocked();
+      announce('Feather shield blocked the knife!');
+    } else if (events & EVENT_HIT) {
+      audio.hit();
+      announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
+    }
+    if (events & EVENT_GOLD) {
+      audio.gold();
+      announce('Golden corn!');
+    } else if (events & EVENT_CORN) {
+      audio.corn(world.state.combo);
+    }
+    if (events & EVENT_SHIELD) {
+      audio.shield();
+      announce('Feather shield active!');
+    }
+    if (events & EVENT_SLOWMO) {
+      audio.slowmo();
+      announce('Slow-mo active!');
+    }
+    if (events & EVENT_HEART) {
+      audio.heart();
+      announce('Extra life!');
+    }
+    if (events & EVENT_NEARMISS) {
+      audio.nearMiss();
+    }
+    if (events & EVENT_LEVEL) {
+      audio.levelUp();
+      announce(`Level ${world.state.level}!`);
+    } else if (events & EVENT_MILESTONE) {
+      audio.milestone();
+    }
+    if (events & EVENT_FLAP) {
+      audio.flap(0.9 + comboMultiplier(world.state.combo) * 0.05);
+    }
   }
 
   function frame(now) {
@@ -138,10 +212,9 @@ function runGame() {
     } else {
       accumulator = 0;
     }
-    renderer.draw(world.state, screen, best);
+    renderer.draw(world.state, screen, best, audio.isMuted());
   }
 
-  // Leaving the tab pauses a running game rather than letting knives fall unseen.
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && screen === SCREEN_PLAY) {
       screen = SCREEN_PAUSED;

@@ -1,79 +1,78 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real rules forward from a
-// fresh world for a fixed number of steps, steered by a simple autopilot (look ahead each way the
-// turkey could move, keep clear of knives, chase the lowest corn when that is safe), so the frame
-// is what a short game really looks like and the same seed always gives the same frame.
-import { FIELD, PLAYER, STEP } from './config.js';
-import { EVENT_OVER, KIND_GOLD_CORN, KIND_KNIFE, KIND_SHIELD } from './world.js';
+// The screenshot scenes behind ?shot=start|play|end|powerups. Each plays the real rules forward
+// from a fresh world for a fixed number of steps, steered by an autopilot that looks ahead for
+// every hazard type (knives, cleavers, spinning steak knives, warning forks) and chases corn.
+import { FIELD, PLAYER, SLOWMO, STEP } from './config.js';
+import { EVENT_OVER, isHazard, KIND_GOLD_CORN, KIND_SHIELD, KIND_SLOWMO } from './world.js';
 import { SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
 
 const START_SECONDS = 5;
 const PLAY_SECONDS = 26;
 const END_LIMIT_SECONDS = 600;
-/**
- * How far ahead, in seconds, the autopilot checks each way it could move: the play scene's pilot
- * looks well ahead and keeps all its lives; the end scene's looks only a moment ahead, so it is
- * caught out once the knives speed up, as a hurried player is.
- */
-const HORIZON_PLAY = 0.7;
-const HORIZON_END = 0.25;
+const HORIZON_PLAY = 0.72;
+const HORIZON_END = 0.22;
 const SAMPLE = 1 / 30;
 const DIRECTIONS = [0, -1, 1];
-/** Extra room, each side, it keeps between the turkey and a knife. */
-const MARGIN = 10;
+const MARGIN = 12;
 
-/** Seconds until moving in `direction` (-1, 0, 1) runs the turkey into a knife; Infinity when it never does. */
+/** Seconds until moving in `direction` (-1, 0, 1) runs the turkey into any hazard; Infinity if safe. */
 function timeToHit(state, direction, horizon) {
   const player = state.player;
+  const hScale = state.slowmoLeft > 0 ? SLOWMO.knifeScale : 1;
   for (let t = SAMPLE; t <= horizon; t += SAMPLE) {
     const x = Math.min(FIELD.width - player.width, Math.max(0, player.x + direction * PLAYER.speed * t));
-    for (let index = 0; index < state.items.length; index += 1) {
-      const item = state.items[index];
-      if (!item.active || item.kind !== KIND_KNIFE) continue;
-      const y = item.y + item.speed * t;
-      if (y + item.height > player.y && y < player.y + player.height && item.x < x + player.width + MARGIN && item.x + item.width > x - MARGIN) return t;
+    for (let i = 0; i < state.items.length; i += 1) {
+      const item = state.items[i];
+      if (!item.active || !isHazard(item.kind)) continue;
+      const moveT = Math.max(0, t * hScale - item.warnTimer);
+      const y = item.y + item.speed * moveT;
+      let ix = item.x + item.vx * moveT;
+      if (ix < 18) ix = 18;
+      if (ix + item.width > FIELD.width - 18) ix = FIELD.width - 18 - item.width;
+      if (y + item.height > player.y && y < player.y + player.height && ix < x + player.width + MARGIN && ix + item.width > x - MARGIN) {
+        return t;
+      }
     }
   }
   return Infinity;
 }
 
-/** Of the safe ways to move, the one toward the lowest corn (or the centre); else the one that is hit last. */
+/** Of the safe ways to move, steer toward the lowest pickup (or centre); else survive longest. */
 function autopilot(state, horizon) {
   const player = state.player;
-  let corn = null;
-  for (let index = 0; index < state.items.length; index += 1) {
-    const item = state.items[index];
-    if (item.active && item.kind !== KIND_KNIFE && (corn === null || item.y > corn.y)) corn = item;
+  let targetItem = null;
+  for (let i = 0; i < state.items.length; i += 1) {
+    const item = state.items[i];
+    if (item.active && !isHazard(item.kind) && (targetItem === null || item.y > targetItem.y)) {
+      targetItem = item;
+    }
   }
-  const target = corn === null ? FIELD.width / 2 : corn.x + corn.width / 2;
+  const target = targetItem === null ? FIELD.width / 2 : targetItem.x + targetItem.width / 2;
   const centre = player.x + player.width / 2;
   const wanted = target > centre + 8 ? 1 : target < centre - 8 ? -1 : 0;
   let best = wanted;
   let bestTime = timeToHit(state, wanted, horizon);
-  for (let index = 0; index < DIRECTIONS.length && bestTime !== Infinity; index += 1) {
-    const time = timeToHit(state, DIRECTIONS[index], horizon);
+  for (let i = 0; i < DIRECTIONS.length && bestTime !== Infinity; i += 1) {
+    const time = timeToHit(state, DIRECTIONS[i], horizon);
     if (time > bestTime) {
       bestTime = time;
-      best = DIRECTIONS[index];
+      best = DIRECTIONS[i];
     }
   }
   return best;
 }
 
 /**
- * Set `world` to the named scene (start, play or end; any other name is start) and return the
+ * Set `world` to the named scene (start, play, end, or powerups) and return the
  * screen to draw over it and the best score to show.
  */
 export function stageShot(name, world) {
   world.reset();
   if (name !== 'play' && name !== 'end' && name !== 'powerups') {
-    for (let index = 0; index < START_SECONDS / STEP; index += 1) world.step(STEP, 0, true);
+    for (let i = 0; i < START_SECONDS / STEP; i += 1) world.step(STEP, 0, true);
     return { screen: SCREEN_TITLE, best: 0 };
   }
   if (name === 'powerups') {
-    // Play a while so the frame is a real game in progress, then stage one golden corn
-    // and one feather shield mid-air beside the turkey: the two new pickups, visible
-    // in a single frame, the way the other shots stage a real scene.
-    for (let index = 0; index < 18 / STEP; index += 1) {
+    for (let i = 0; i < 18 / STEP; i += 1) {
       if (world.step(STEP, autopilot(world.state, HORIZON_PLAY), false) & EVENT_OVER) break;
     }
     const centre = world.state.player.x + world.state.player.width / 2;
@@ -84,17 +83,23 @@ export function stageShot(name, world) {
       item.kind = kind;
       item.width = size;
       item.height = size;
-      item.x = Math.min(FIELD.width - size, Math.max(0, centre + dx - size / 2));
+      item.x = Math.min(FIELD.width - size, Math.max(40, centre + dx - size / 2));
       item.y = y;
       item.speed = 0;
+      item.vx = 0;
+      item.warnTimer = 0;
+      item.spin = 0;
+      item.angle = 0;
+      item.bobPhase = 0;
     };
-    place(KIND_GOLD_CORN, -190, 250, 40);
-    place(KIND_SHIELD, 210, 330, 30);
+    place(KIND_GOLD_CORN, -220, 240, 40);
+    place(KIND_SLOWMO, 0, 210, 34);
+    place(KIND_SHIELD, 220, 310, 32);
     return { screen: SCREEN_PLAY, best: world.state.score };
   }
   const limit = name === 'end' ? END_LIMIT_SECONDS : PLAY_SECONDS;
   const horizon = name === 'end' ? HORIZON_END : HORIZON_PLAY;
-  for (let index = 0; index < limit / STEP; index += 1) {
+  for (let i = 0; i < limit / STEP; i += 1) {
     if (world.step(STEP, autopilot(world.state, horizon), false) & EVENT_OVER) break;
   }
   const over = world.state.lives === 0;
